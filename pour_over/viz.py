@@ -16,6 +16,9 @@ from dataclasses import replace
 
 import numpy as np
 import matplotlib.pyplot as plt
+from scipy.interpolate import interp1d
+
+from .fit_config import MEASUREMENT_SIGMA
 
 from .params import PourProtocol
 from .core import simulate_brew
@@ -28,11 +31,8 @@ from .showcase_state import (
 )
 
 
-# 量測 σ（與 `fitting.MEASUREMENT_SIGMA` 同一來源）：殘差圖必須畫出
-# 「多大的殘差才算超出量測噪音」，否則讀者只能看形狀猜量級。
-# 這裡以延遲 import 取值，避免 viz -> fitting -> viz 的循環依賴。
+# 評估與繪圖直接共用量測設定，避免繪圖反向依賴 optimizer。
 def _measurement_sigma(key: str) -> float:
-    from .fitting import MEASUREMENT_SIGMA
     return float(MEASUREMENT_SIGMA[key])
 
 
@@ -829,3 +829,166 @@ def plot_thermal_video_check(info: dict, save_as: str) -> None:
                      fontsize=8.0, color=PALETTE["green"])
     plt.tight_layout(rect=[0, 0, 1, 0.92])
     _save_fig(fig, save_as, f"影片熱時序診斷圖已儲存至 {save_as}")
+
+
+def plot_flow_fit_comparison(
+    info: dict,
+    save_as: str = "kinu29_light_20g_flow_fit.png",
+) -> None:
+    """
+    繪製實測 `V_out(t)` 與擬合模型的對照圖。
+
+    What:
+        上圖   — 累積注水 / 累積出液
+        中圖   — 區間平均流出速度
+        下圖   — 各量測點的體積殘差
+
+    Why:
+        現在的 loss 是多目標：不只要對總量，也要對節奏、停流時間與杯溫。
+        圖也必須把這三種訊號同時展示出來。
+    """
+    _setup_style()
+
+    sim = info["sim_final"]
+    model_v_out = np.asarray(info.get("model_v_out_ml", sim["v_out_ml"]), dtype=float)
+    model_q_out = np.asarray(info.get("model_q_out_mlps", sim["q_out_mlps"]), dtype=float)
+    t_obs = np.asarray(info["t_obs_s"], dtype=float)
+    v_in_obs = np.asarray(info["v_in_obs_ml"], dtype=float)
+    v_out_obs = np.asarray(info["v_out_obs_ml"], dtype=float)
+    fit_mask = np.asarray(info["fit_mask"], dtype=bool)
+    q_obs_mlps = np.asarray(info.get("q_obs_mlps"), dtype=float)
+    q_pred_obs_mlps = np.asarray(info.get("q_pred_obs_mlps"), dtype=float)
+    stop_flow_time_s = float(info.get("stop_flow_time_s", sim["drain_time"]))
+    bloom_end_s = float(info.get("bloom_end_s", np.nan))
+    interp = interp1d(
+        sim["t"], model_v_out, kind="linear",
+        bounds_error=False, fill_value="extrapolate",
+    )
+    v_out_pred_obs = interp(t_obs)
+    residual = v_out_pred_obs - v_out_obs
+
+    fig, axes = plt.subplots(
+        3, 1, figsize=(11.5, 10.2),
+        gridspec_kw={"height_ratios": [3.2, 1.7, 1.5]},
+    )
+    pref_coeff = float(info.get("pref_flow_coeff_fit", 0.0))
+    pref_txt = (f"pref {pref_coeff:.1e}" if info.get("fit_preferential_flow") else "pref off")
+    # summary band 以 χ² 指標為主：V RMSE 只是診斷量，reduced χ² 與殘差白噪音
+    # 檢定（DW）才是 benchmark gate 實際看的東西（F4 §4）。
+    # `_summary_band` 會依欄數自動收縮間距（viz._BAND_TITLE_SPAN）；
+    # pref / cup 這兩個次要資訊仍放下方註記框，不佔 band。
+    # band 只列**本次擬合的自由度**（F6b）。`k_beta` 與 `tau_lag` 已凍結，
+    # 把凍結值放在「Measured vs Fitted」的參數帶上會讓讀者以為它們是擬出來的；
+    # 兩者改列在下方註記框並明確標 fixed。
+    _summary_band(fig, "Measured vs Fitted", [
+        ("k", f"{info['k_fit']:.2e} m^2"),
+        ("Corey n", f"{info.get('sat_rel_perm_exp_fit', np.nan):.2f}"),
+        ("tau_wet", f"{info.get('tau_wet_s_fit', np.nan):.1f} s"),
+        ("reduced chi2", f"{info.get('reduced_chi2', np.nan):.2f}"),
+        ("DW (r/σ)", f"{info.get('durbin_watson', np.nan):.2f}"),
+        ("V RMSE", f"{info['rmse_ml']:.1f} mL"),
+        ("ret RMSE", f"{info.get('retention_rmse_ml', np.nan):.1f} mL"),
+    ])
+
+    # F10：影片版有完整 1 s 序列；χ² 只用抽樣點（VIDEO_FIT_STRIDE_S），兩者都畫。
+    t_full = np.asarray(info.get("t_obs_full_s", t_obs), dtype=float)
+    has_full = t_full.size > t_obs.size
+    v_in_plot = np.asarray(info.get("v_in_obs_full_ml", v_in_obs), dtype=float) if has_full else v_in_obs
+    ax = axes[0]
+    ax.plot(t_full if has_full else t_obs, v_in_plot, color=PALETTE["gold"], lw=2.4, ls="--",
+            label="Measured poured volume")
+    if has_full:
+        v_full = np.asarray(info["v_out_obs_full_ml"], dtype=float)
+        m_full = np.asarray(info["fit_mask_full"], dtype=bool)
+        ax.plot(t_full, np.where(m_full, v_full, np.nan), color=PALETTE["orange"], lw=1.3, alpha=0.75,
+                label="Measured drained volume (video, 1 s)")
+        ax.plot(t_full, np.where(~m_full, v_full, np.nan), color=PALETTE["muted"], lw=1.3, ls=":",
+                label="Level not visible (interpolated, not fitted)")
+    ax.scatter(t_obs[fit_mask], v_out_obs[fit_mask], s=40, color=PALETTE["orange"],
+               edgecolor="white", linewidth=0.8, zorder=4,
+               label=(f"Fitted points (every {info.get('fit_stride_s'):g} s)" if has_full
+                      else "Measured drained volume"))
+    ax.scatter(t_obs[~fit_mask], v_out_obs[~fit_mask], s=40, color=PALETTE["muted"],
+               edgecolor="white", linewidth=0.8, zorder=4, label="Held-out point")
+    ax.plot(sim["t"], model_v_out, color=PALETTE["blue"], lw=2.6, label="Fitted model outflow")
+    _style_ax(ax, "Cumulative volume trajectories", "Volume [mL]")
+    if np.isfinite(bloom_end_s):
+        ax.axvline(bloom_end_s, color=PALETTE["purple"], lw=1.0, ls="--")
+        ax.text(bloom_end_s, ax.get_ylim()[1], " bloom end", color=PALETTE["purple"],
+                fontsize=8.2, va="top", ha="left")
+    ax.axvline(stop_flow_time_s, color=PALETTE["muted"], lw=1.0, ls=":")
+    ax.text(stop_flow_time_s, ax.get_ylim()[1], " visual stop", color=PALETTE["muted"],
+            fontsize=8.2, va="top", ha="left")
+    ax.legend(loc="upper left", ncol=2, fontsize=9)
+    ax.set_xlim(left=0.0)
+    ax.set_ylim(bottom=0.0)
+
+    ax = axes[1]
+    t_mid = 0.5 * (t_obs[1:] + t_obs[:-1])
+    interval_fit_mask = fit_mask[1:] & fit_mask[:-1]
+    ax.plot(
+        sim["t"], sim["q_out_mlps"],
+        color=PALETTE["blue"], lw=1.2, alpha=0.28,
+        label="Model instantaneous q_out",
+    )
+    ax.plot(
+        t_mid, q_pred_obs_mlps,
+        color=PALETTE["blue"], lw=2.4,
+        label="Model interval mean q_out",
+    )
+    ax.scatter(t_mid[interval_fit_mask], q_obs_mlps[interval_fit_mask], s=38, color=PALETTE["teal"],
+               edgecolor="white", linewidth=0.8, zorder=4, label="Observed interval mean q_out")
+    ax.scatter(t_mid[~interval_fit_mask], q_obs_mlps[~interval_fit_mask], s=38, color=PALETTE["muted"],
+               edgecolor="white", linewidth=0.8, zorder=4, label="Held-out interval")
+    _style_ax(ax, "Interval outflow-rate comparison", "Flow Rate [mL/s]")
+    if np.isfinite(bloom_end_s):
+        ax.axvline(bloom_end_s, color=PALETTE["purple"], lw=1.0, ls="--")
+    ax.axvline(stop_flow_time_s, color=PALETTE["muted"], lw=1.0, ls=":")
+    ax.legend(loc="upper left", ncol=2, fontsize=8.8)
+    ax.set_xlim(left=0.0)
+    ax.set_ylim(bottom=0.0)
+
+    ax = axes[2]
+    colors = np.where(fit_mask, PALETTE["red"], PALETTE["muted"])
+    ax.axhline(0.0, color=PALETTE["grid"], lw=1.2)
+    sigma_v = MEASUREMENT_SIGMA["v_out_ml"]
+    sigma_pts = np.asarray(info.get("sigma_v_obs_ml", np.full(t_obs.size, sigma_v)), dtype=float)
+    ax.fill_between(t_obs, -sigma_pts, sigma_pts, step="mid", color=PALETTE["grid"], alpha=0.45)
+    if has_full:
+        res_full = (np.asarray(info["v_pred_obs_full_ml"], dtype=float)
+                    - np.asarray(info["v_out_obs_full_ml"], dtype=float))
+        ax.plot(t_full, np.where(np.asarray(info["fit_mask_full"], dtype=bool), res_full, np.nan),
+                color=PALETTE["red"], lw=0.9, alpha=0.45, label="1 s residual (diagnostic)")
+    ax.bar(t_obs, residual, width=4.8, color=colors, alpha=0.9)
+    ax.plot(t_obs, residual, color=PALETTE["red"], lw=1.0, alpha=0.5)
+    band_txt = ("±1σ = per-point level σ ⊕ q·σ_t" if has_full
+                else f"±1σ = {sigma_v:.0f} mL ⊕ q·σ_t")
+    _style_ax(ax, f"Residual time series at observed drained-volume points ({band_txt})",
+              "Model - Measured [mL]")
+    if np.isfinite(bloom_end_s):
+        ax.axvline(bloom_end_s, color=PALETTE["purple"], lw=1.0, ls="--")
+    ax.set_xlim(left=0.0)
+
+    temp_txt = "Cup temp n/a"
+    if info.get("final_cup_temp_C") is not None and info.get("mixed_cup_temp_C") is not None:
+        temp_txt = (
+            f"Cup temp {info['mixed_cup_temp_C']:.1f}°C"
+            f" vs {info['final_cup_temp_C']:.1f}°C"
+        )
+    axes[2].text(
+        0.995, 0.92,
+        # 這個誤差是**杯中目視停流**的誤差，不是床層排乾時間的誤差（見 summary CSV 註解）
+        f"Cup stop error {info.get('cup_stop_time_error_s', info.get('drain_time_error_s', np.nan)):+.2f} s\n{temp_txt}\n"
+        f"lag-1 (r/σ) {info.get('residual_lag1', np.nan):+.2f} | runs z {info.get('runs_z', np.nan):+.2f}\n"
+        f"Cup {model_v_out[-1]:.1f} mL | {pref_txt}\n"
+        f"fixed: k_beta {info.get('k_beta_fit', np.nan):.0f} m^-3 (PSD prior)"
+        f" | tau_lag {info.get('tau_lag_s', np.nan):.2f} s\n"
+        f"data: {info.get('profile_source', 'log')} {info.get('video_id', '')}"
+        f" | time base {info.get('time_base', '')}",
+        transform=axes[2].transAxes,
+        ha="right", va="top", fontsize=8.6, color=PALETTE["ink"],
+        bbox=dict(boxstyle="round,pad=0.25", fc=PALETTE["panel"], ec=PALETTE["grid"], lw=0.8),
+    )
+
+    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    _save_fig(fig, save_as, f"流動擬合對照圖已儲存至 {save_as}")

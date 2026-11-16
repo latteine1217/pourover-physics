@@ -35,7 +35,7 @@ results = simulate_brew(params, protocol, t_end=180)
 uv run python -m pour_over
 ```
 
-This loads the calibrated state, generates `v60_simulation.png`, `v60_tds.png`, `v60_grind.png`, and `v60_thermal.png`, runs a grind search, and refits the reference case, writing its summary and diagnostic figures. The showcase currently uses an extended `t_end=500` horizon; use the API example above for 180 s.
+This loads the calibrated state, generates `v60_simulation.png`, `v60_tds.png`, `v60_grind.png`, and `v60_thermal.png`, runs a grind search, and refits the reference case, writing its summary and diagnostic figures. The showcase uses the project-default 180 s brew horizon.
 
 **Refitting overwrites the corresponding calibration artifacts.** To inspect existing results, use the [calibration report and diagnostics](#calibration-report-and-diagnostics). To replay without refitting, use `latest_calibrated_params()`.
 
@@ -104,14 +104,14 @@ The 2–4 s second-pour lead comes from the [current baseline's timing diagnosti
 
 ### Four-case checks
 
-Results below come from the current [benchmark CSV](../data/benchmark_suite_summary.csv). Reduced χ² measures overall mismatch normalized by measurement uncertainty. It must be interpreted alongside residual temporal correlation and the other gates; a small value does not establish correctness at every time or for every mechanism.
+Results below come from the current [benchmark CSV](../data/benchmark_suite_summary.csv). The reference closure parameters are transferred to the other cases, keeping each case's measured inputs and PSD. Reduced χ² measures overall mismatch normalized by measurement uncertainty. It must be interpreted alongside residual temporal correlation and the other gates; a small value does not establish correctness at every time or for every mechanism.
 
 | Case | Data source | Reduced χ² | Result and failing checks |
 |---|---|---:|---|
 | Kinu 29 · 4/12 (reference) | Video | 0.375 | PASS |
-| Kinu 27 · 4/12 | Video | 0.387 | FAIL: residual temporal correlation |
-| Kinu 28 · 4/20 | Video | 0.513 | PASS |
-| Kinu 29 · 4/11 | Hand log | 8.739 | FAIL: reduced χ² and residual temporal correlation; suspected outflow-reading bias |
+| Kinu 27 · 4/12 | Video | 2.815 | FAIL: retention, cup temperature, and TDS |
+| Kinu 28 · 4/20 | Video | 3.580 | FAIL: reduced χ², residual temporal correlation, and retention |
+| Kinu 29 · 4/11 | Hand log | 11.403 | FAIL: reduced χ², residual temporal correlation, and TDS; suspected outflow-reading bias |
 
 ### Reference diagnostic figures
 
@@ -128,7 +128,36 @@ Results below come from the current [benchmark CSV](../data/benchmark_suite_summ
 uv run python -m pour_over benchmark --all-cases
 ```
 
-The CLI refits the **reference case**, evaluates gates for all four cases using existing summaries, then runs local reference-case identifiability analysis. `--all-cases` expands benchmark evaluation; it does not refit every case. This command updates reference artifacts, the benchmark CSV, and identifiability outputs.
+The CLI refits the **reference case**, evaluates gates by transferring its calibrated closure parameters to the other cases, then runs local reference-case identifiability analysis. `--all-cases` expands benchmark evaluation; it does not refit every case. This command updates reference artifacts, the benchmark CSV, and identifiability outputs.
+
+Each benchmark run also writes a unified execution report:
+
+- `data/reports/latest_benchmark_run.json` — machine-readable run metadata, stage runtimes,
+  solver settings, case gate results, identifiability summary, artifact paths, and freshness checks;
+- `data/reports/latest_benchmark_run.md` — the same information in a compact human-readable report.
+
+The report uses one primary case (`kinu29/4:12`) for calibration and full diagnostic figures.
+The other cases are transfer/evaluation cases: the primary closure parameters are applied to them,
+while their measured inputs and PSD remain local. Their metrics and gate results are shown in the
+report, but their case-specific figures are not mixed into the primary calibration narrative.
+This is not held-out prediction validation. Existing case CSV/PNG/summary artifacts remain the
+detailed sources.
+
+The execution modes are explicit:
+
+```bash
+# Refit the canonical case, then evaluate the benchmark and identifiability.
+uv run python -m pour_over benchmark
+
+# Reuse the primary calibrated summary; never refit implicitly.
+uv run python -m pour_over evaluate --all-cases
+
+# Refit only the canonical calibration artifacts.
+uv run python -m pour_over calibrate
+```
+
+`evaluate` fails if a required calibrated summary is missing instead of silently fitting it.
+This keeps calibration and evaluation separate when new measurements are added later.
 
 | Gate | Threshold |
 |---|---|
@@ -155,9 +184,14 @@ New fits, scans, or benchmarks that produce research conclusions require updatin
 | [psd.py](../pour_over/psd.py) | Raw particle measurements to model-ready bins |
 | [measured_io.py](../pour_over/measured_io.py), [preprocess.py](../pour_over/preprocess.py) | Measurement loading, fixed observation constants, and auditable preprocessing |
 | [observation.py](../pour_over/observation.py) | Outlet lag, server observations, and stop operators |
+| [calibrated_state.py](../pour_over/calibrated_state.py) | Shared canonical-case selection and summary restoration, including frozen priors and actual fitted parameter names |
+| [fit_config.py](../pour_over/fit_config.py) | Shared measurement uncertainties, solver presets, priors, and calibration search settings |
+| [evaluation.py](../pour_over/evaluation.py) | Prepared measured cases, the shared χ² calculation, diagnostics, and provenance |
 | [fitting.py](../pour_over/fitting.py), [benchmark.py](../pour_over/benchmark.py), [identifiability.py](../pour_over/identifiability.py) | Staged calibration, gates, and parameter identifiability |
-| [showcase_state.py](../pour_over/showcase_state.py), [viz.py](../pour_over/viz.py), [analysis.py](../pour_over/analysis.py) | Loading the calibration baseline, figures, sensitivity, and grind analysis |
+| [showcase_state.py](../pour_over/showcase_state.py), [viz.py](../pour_over/viz.py), [analysis.py](../pour_over/analysis.py) | Scenarios around the shared calibration baseline, figures, sensitivity, and grind analysis |
 | [data/](../data/), [tools/video/](../tools/video/README.md), [tests/](../tests/) | Measurements and calibration artifacts, video workflow, and regression tests |
+
+Measurement evaluation and plotting share settings through `fit_config`; they do not import the optimizer. Both benchmark replay and showcase scenarios restore summaries through `calibrated_state`, preserving their existing missing-file and legacy-summary behavior. Existing imports from `fitting` remain compatible through re-exports; the package-level exports still load eagerly.
 
 Raw videos and photographs are not version-controlled. Frame readings and derived data are retained under `data/<case>/video/`.
 

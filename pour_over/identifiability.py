@@ -26,9 +26,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .benchmark import _load_measured_benchmark_state
-from .fitting import (
+from .calibrated_state import (
     DEFAULT_MEASURED_FLOW_CSV,
     DEFAULT_MEASURED_FLOW_FIT_SUMMARY,
+)
+from .evaluation import evaluate_measured_flow_fit
+from .fit_config import (
     SOLVER_FINE,
     K_BETA_BOUNDS,
     K_BOUNDS_M2,
@@ -36,7 +39,6 @@ from .fitting import (
     TAU_LAG_BOUNDS_S,
     TAU_WET_BOUNDS_S,
     U_LIQUID_DRIPPER_BOUNDS_W_M2K,
-    evaluate_measured_flow_fit,
 )
 from .params import EXTRACTION_FIT_SPEC, V60Params
 

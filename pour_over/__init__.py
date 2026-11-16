@@ -34,7 +34,9 @@ from .viz import (
     compare_grind_sizes,
     compare_thermal,
     compare_flavor,
+    plot_flow_fit_comparison,
 )
+from .evaluation import evaluate_measured_flow_fit
 from .fitting import (
     fit_brew_params,
     fit_vessel_equivalent_ml,
@@ -42,11 +44,9 @@ from .fitting import (
     fit_k_kbeta_from_flow_profile,
     fit_measured_benchmark,
     generate_measured_flow_fit_artifacts,
-    evaluate_measured_flow_fit,
     profile_ci,
     save_fit_summary_csv,
     save_flow_fit_summary_csv,
-    plot_flow_fit_comparison,
     demo_fitting,
 )
 from .psd import (

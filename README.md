@@ -54,9 +54,9 @@ RMSE is the root mean square error, a summary of mismatch across observation tim
 
 ### Coverage of the checks
 
-Three brews have video-based measurements. The reference Kinu 29 brew and the Kinu 28 brew pass the specified checks; the Kinu 27 brew retains a systematic pattern in its residuals. A fourth, hand-logged brew fails the checks and has suspected bias in its outflow readings.
+Three brews have video-based measurements; a fourth uses a hand log with suspected outflow-reading bias. When calibrated separately, the reference Kinu 29 brew and the Kinu 28 brew pass the specified checks, while the Kinu 27 brew retains a systematic pattern in its residuals.
 
-Each case is calibrated separately, and the full suite does not yet pass. The number of passing cases is not a predictive accuracy rate for new brews. See the [benchmark results, metric definitions, and diagnostic figures](docs/reproducibility.md#calibration-report-and-diagnostics) for details.
+The [benchmark report](data/reports/latest_benchmark_run.md) evaluates transfer separately: it applies the reference brew's calibrated closure parameters to the other cases while retaining their measured inputs and particle-size distributions. Only the reference case passes; all three transfer cases fail one or more checks. The full suite does not yet pass, and calibration agreement does not establish predictive accuracy for new brews. See the [benchmark results, metric definitions, and diagnostic figures](docs/reproducibility.md#calibration-report-and-diagnostics) for details.
 
 ## Quick start
 
@@ -77,6 +77,8 @@ print(f"TDS = {results['TDS_gl'][-1]:.1f} g/L, EY = {results['EY_pct'][-1]:.1f}%
 ```
 
 This example demonstrates the API. For replaying the calibrated reference brew, fitting your own measurements, and running the benchmark, see [Reproducibility and calibration](docs/reproducibility.md).
+
+Measured-case evaluation shares one χ² implementation across calibration, benchmarks, and identifiability analysis. Benchmark replay and plotting scenarios also share the same calibration-summary restoration rules; see [code organization](docs/reproducibility.md#code-and-data-organization) for module responsibilities.
 
 ## Scope and limitations
 

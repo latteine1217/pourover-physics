@@ -83,6 +83,8 @@
 | `EXP-20261007-JOINT-HYDRAULIC-FIT` | `2026-10-07 19:40:44 +0800` | 跨 brew 共用水力參數聯合擬合 + 留一預測 | 三案共用 `k`、`n` 不被拒絕（Δχ² +0.66 / +1.32，臨界 5.99），研磨刻度間 `k` 差異無法解析；共用 `tau_wet` 被拒絕（Δχ² ≈ 49），LOO 失敗主要來自 `tau_wet` | `tools/joint_hydraulic_fit.py`, `data/joint_hydraulic_fit_data.csv`, `data/joint_hydraulic_fit_prior.csv` |
 | `EXP-20261007-PARAM-COVARIANCE` | `2026-10-07 19:46:16 +0800` | live 參數完整共變異 vs 條件式 CI | 定義已知限制 10：CI slice 對 `k`、`n`、`tau_wet` 低估 1.5–2.4 倍（`k`–`n` 相關 +0.72 / +0.76 / +0.25），熱端與 `tau_tort` ≤ 1.3 倍；`k` marginal 1σ 8–15% | `tools/param_covariance.py`, `data/param_covariance.csv` |
 | `EXP-20261007-PSD-UNCERTAINTY` | `2026-10-07 19:46:17 +0800` | PSD 量測不確定度傳遞（canonical） | PSD 誤差幾乎全由 `tau_tort` 吸收（重擬後 TDS ±0.22 g/L、`tau_tort` 2.14–11.99）；同刻度兩日 PSD 使 `tau_tort` 變 1.52 倍，與跨案 2.2 倍同量級，跨案分散無法與 PSD 雜訊分開 | `tools/psd_uncertainty.py`, `data/psd_uncertainty.csv` |
+| `EXP-20261112-PRIMARY-TRANSFER-EVAL` | `2026-11-12 16:46:28 +0800` | primary calibration → transfer evaluation 報告流程 | 以 `kinu29/4:12` 單一 primary calibrated closure 外推其餘三案；canonical PASS（reduced χ² 0.375），`kinu27/4:12` reduced χ² 2.82 且 retention / cup temperature / TDS 超 gate，`kinu28/4:20` reduced χ² 3.58 且 residual whiteness / retention 超 gate，`kinu29/4:11` reduced χ² 11.40 且 TDS / residual whiteness 超 gate。結論：目前各案各自 calibration 的結果不能當成跨案 prediction；report 改以一案校準、其餘 transfer metrics 為主敘事 | `data/reports/latest_benchmark_run.json`, `data/reports/latest_benchmark_run.md`, `data/benchmark_suite_summary.csv` |
+| `EXP-20261116-ARCHITECTURE-COMPATIBILITY` | `2026-11-16 20:52:20 +0800` | calibrated-state 還原與 measured-case 評估責任集中 | 四案完整重播逐位元一致，原實作與重構後三起點 fit 的 150 個 summary 欄位完全一致；僅驗證架構相容，不取代 baseline | `data/reports/architecture_validation_20261116/validation.json`, `data/reports/architecture_validation_20261116/compatibility.json`, `data/reports/architecture_validation_20261116/canonical_flow_fit_summary.csv` |
 
 ---
 
@@ -209,6 +211,75 @@ gates：`reduced_chi2 ≤ 3.0` | retention `≤ 15%` | 殘差白噪音（r/σ）
 8. **TDS 對 PSD 粒徑尺度敏感，萃取 closure 的殼層與總量是文獻尺度選擇**：可萃質量 81–84% 在 slow pool（速率 ∝ 1/R_core²），同刻度兩日 PSD `d32` 約 20% 的差異直接進入 TDS。shell 30 μm 與 `max_EY` 0.30 取自細胞尺寸與可萃量文獻，與 `tau_tort` 對單一 TDS 簡併（`EXP-20261007-SHELL-THICKNESS-SCAN`）；fast pool 近乎瞬時釋放（0.17 s），比 Moroney 的 surface 時間快，未表示表面溶解與膜傳質。
 9. **k 不由 PSD 預測**：`k` 每案擬合；擬合值不隨 `d32²`，但同刻度 PSD 雜訊（`d32` 約 20%）大於刻度間差異，無法判定（`EXP-20261007-PSD-K-TESTS`）。影片三案共用同一個 `k`、`n` 不被資料拒絕（Δχ² +1.32，臨界 5.99），現有資料對 PSD → `k` 沒有檢定力（`EXP-20261007-JOINT-HYDRAULIC-FIT`）。
 10. **CI 是條件式下界，水力參數低估約 2 倍**：Gauss-Newton 完整共變異的 marginal 1σ 對 `k`、`sat_rel_perm_exp`、`tau_wet` 是條件式 1σ 的 1.5–2.4 倍（`k`–`n` 相關 +0.72 / +0.76 / +0.25）；熱端與 `tau_tort` ≤ 1.3 倍。`k` marginal 1σ 為 8–15%（`EXP-20261007-PARAM-COVARIANCE`）。
+
+---
+
+## [ENTRY] EXP-20261116-ARCHITECTURE-COMPATIBILITY
+
+- `entry_id`: `EXP-20261116-ARCHITECTURE-COMPATIBILITY`
+- `timestamp`: `2026-11-16 20:52:20 +0800`（驗證結果 `validation.json` 修改時間）
+- `status`: `active`
+- `theme`: `calibrated-state 還原與 measured-case 評估 module 的相容性驗證`
+
+### Change
+
+- `calibrated_state.py` 統一 canonical 路徑、summary 定位與參數還原；benchmark 與 showcase 保留既有缺檔、legacy 欄位及覆寫順序差異。
+- `evaluation.py` 擁有 measured case 準備、唯一 χ²、診斷與 provenance；`fit_config.py` 集中原值不變的量測、solver、prior 與搜尋設定。comparison 繪圖移到 `viz.py`，移除反向 import fitting；舊 fitting import 名稱保留共用 implementation。
+- 驗證假設：責任集中可消除重複還原與相依循環，而不改變任一物理方程、量測規則或數值結果；可否證條件為固定輸入的參數／評估輸出改變，或相同起點的配對 fit summary 不一致。
+
+### Results
+
+- 原有 180 tests 通過（skip 1）；新增還原與評估契約測試、將 loss 原始碼字串檢查改為評估行為檢查後，195 tests 通過（skip 1）。`compileall`、變更行的 whitespace 檢查與新 module 的 Ruff 檢查通過。
+- 四案的全部參數（含衍生量）、prepared case、coarse 評估與完整 benchmark reload 輸出，以及 showcase 參數與 protocol，與修改前快照逐位元一致；SHA-256 記於 `compatibility.json`。套件相對 import graph 無循環（含函式內相對 import）。
+- canonical 三起點 fitting 使用 seed `20260924`、兩個 LHS + sibling warm-start，solver `rtol=1e-7`、`atol=1e-9`，coarse/fine 分別為 720/1800 點。以修改前 implementation 重跑相同設定，兩份 summary 的 **150 個欄位完全相同**。
+- 配對 fit 與 summary reload 的 χ² 均為 `10.071981993301186`；reduced χ² `0.35934788036375664`，`N_obs=31`、`dof=27`；live 集合 `k;sat_rel_perm_exp;tau_wet_s;U_liquid_dripper_W_m2K`。`tau_wet` 仍貼 10 s 下界，stage 7 `no_chi2_improvement`，`tau_tort=5`。
+- `preprocess_corrections` 只有 `t=0s reading_time_sigma_s 1->0.1 (video frame-resolved readings)`，符合影片 case 預期。k / Corey n / tau_wet / U 的 CI、固定 k_beta / tau_lag / lambda_server 的理由、χ² 分解、保水／溫度／TDS 與守恆診斷見 summary 與 `fit_report.txt`。
+- 已輸出 fit comparison、residuals、retention、thermal video check、calibrated flow diagnostics 與 extraction quality；重跑全部六個 `compare_*`，輸出導向本次驗證目錄。
+
+### Interpretation
+
+本次只支持架構重構的行為與數值相容性，不是物理改善或跨案預測能力的新證據。新一次 fit 與現行 baseline artifact 的微小差異在原 implementation 同樣出現；不能歸因於重構。現行 raw CSV、校準 baseline、benchmark suite artifact 與 README 結果表均未由本次驗證覆寫。套件 `__init__` 仍 eager import，依賴圖單向化不表示 import evaluation 時完全不載入 optimizer。
+
+### Artifacts
+
+- `data/reports/architecture_validation_20261116/validation.json`、`compatibility.json`
+- `data/reports/architecture_validation_20261116/canonical_flow_fit_summary.csv`、`original_flow_fit_summary.csv`、`fit_report.txt`
+- `data/reports/architecture_validation_20261116/canonical_flow_fit{,_residuals,_retention}.png`、`canonical_thermal_video_check.png`
+- `data/reports/architecture_validation_20261116/calibrated_flow_diagnostics.png`、`calibrated_extraction_quality.png`、`v60_*.png`
+
+---
+
+## [ENTRY] EXP-20261112-PRIMARY-TRANSFER-EVAL
+
+- `entry_id`: `EXP-20261112-PRIMARY-TRANSFER-EVAL`
+- `timestamp`: `2026-11-12 16:46:28 +0800`（`data/reports/latest_benchmark_run.json` 修改時間）
+- `status`: `active`
+- `theme`: `primary calibration → transfer evaluation`。
+
+### Change
+
+- 將 report / benchmark 流程改為單一 primary case 校準後，固定 primary closure 參數外推其他 measured cases。
+- primary 為 `kinu29/4:12`；其他 cases 只保留各自的 measured recipe、hardware、ambient 與 PSD inputs，不讀各自 fitted closure 作為 transfer prediction。
+- report 只嵌入 primary case 圖；其他 cases 以 transfer metrics 與 gate 結果呈現。
+
+### Results
+
+| case | mode | reduced χ² | status | 主要失敗項 |
+|---|---|---:|---|---|
+| `kinu29/4:12` | primary self-evaluation | 0.375 | PASS | — |
+| `kinu27/4:12` | transfer | 2.82 | FAIL | retention / cup temperature / TDS |
+| `kinu28/4:20` | transfer | 3.58 | FAIL | reduced χ² / residual whiteness / retention |
+| `kinu29/4:11` | transfer | 11.40 | FAIL | reduced χ² / TDS / residual whiteness |
+
+### Interpretation
+
+目前各案各自 calibration 的結果不能當成跨案 prediction。primary-to-transfer 的結果顯示 closure 參數仍不具備足夠的跨 case 可移植性；這是 validation 結論，不是再加 fitting freedom 的理由。
+
+### Artifacts
+
+- `data/reports/latest_benchmark_run.json`
+- `data/reports/latest_benchmark_run.md`
+- `data/benchmark_suite_summary.csv`
 
 ---
 

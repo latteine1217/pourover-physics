@@ -1,0 +1,235 @@
+{
+  "cases_and_showcase": [
+    {
+      "case": "data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv",
+      "checks": {
+        "params": {
+          "before_sha256": "3716f9cd8959ae89a95965ab5c06acb242d4d05f755f3edc958192efce7f93e5",
+          "after_sha256": "3716f9cd8959ae89a95965ab5c06acb242d4d05f755f3edc958192efce7f93e5",
+          "bitwise_equal": true
+        },
+        "full_reload": {
+          "before_sha256": "c467525cd93fdabf9c1fbc8e7d13259be6d82615f5d8d5503486cb4c56da9261",
+          "after_sha256": "c467525cd93fdabf9c1fbc8e7d13259be6d82615f5d8d5503486cb4c56da9261",
+          "bitwise_equal": true
+        },
+        "prepared_case": {
+          "before_sha256": "f5abdcbd5edcebeed25255d9a80071bf59d25bb4b8f0b3e83f1989cef3c2c9f7",
+          "after_sha256": "f5abdcbd5edcebeed25255d9a80071bf59d25bb4b8f0b3e83f1989cef3c2c9f7",
+          "bitwise_equal": true
+        },
+        "coarse_evaluation": {
+          "before_sha256": "f22589599a5d6e285359d34c00c8900246085c542626b97b67ab4022286fee1d",
+          "after_sha256": "f22589599a5d6e285359d34c00c8900246085c542626b97b67ab4022286fee1d",
+          "bitwise_equal": true
+        }
+      },
+      "preprocess_corrections": "t=0s reading_time_sigma_s 1->0.1 (video frame-resolved readings)"
+    },
+    {
+      "case": "data/kinu_27_light/4:12/kinu27_light_20g_flow_profile.csv",
+      "checks": {
+        "params": {
+          "before_sha256": "5dc057434f8c17c42fd90a7b81ecf11b92a9bb82d269c4f967460a8b4cc068c6",
+          "after_sha256": "5dc057434f8c17c42fd90a7b81ecf11b92a9bb82d269c4f967460a8b4cc068c6",
+          "bitwise_equal": true
+        },
+        "full_reload": {
+          "before_sha256": "7417d361bde30708c194e28540629971bc8c07351f6e82168b37b5e8ce79a262",
+          "after_sha256": "7417d361bde30708c194e28540629971bc8c07351f6e82168b37b5e8ce79a262",
+          "bitwise_equal": true
+        },
+        "prepared_case": {
+          "before_sha256": "af86981cae8c5efb35542815684dae3ae59b85fc79b35e9efd1660dcac38a2ab",
+          "after_sha256": "af86981cae8c5efb35542815684dae3ae59b85fc79b35e9efd1660dcac38a2ab",
+          "bitwise_equal": true
+        },
+        "coarse_evaluation": {
+          "before_sha256": "06ba38ac7443cce258730c9fff50c087281c66d82a36c08ca3c25f2255a41435",
+          "after_sha256": "06ba38ac7443cce258730c9fff50c087281c66d82a36c08ca3c25f2255a41435",
+          "bitwise_equal": true
+        }
+      },
+      "preprocess_corrections": "t=0s reading_time_sigma_s 1->0.1 (video frame-resolved readings)"
+    },
+    {
+      "case": "data/kinu_28_light/4:20/kinu28_light_20g_flow_profile.csv",
+      "checks": {
+        "params": {
+          "before_sha256": "31b50a6108a55d32caf4ad121693e1f25c4e4f6de9379ccf5551978c37c6e79d",
+          "after_sha256": "31b50a6108a55d32caf4ad121693e1f25c4e4f6de9379ccf5551978c37c6e79d",
+          "bitwise_equal": true
+        },
+        "full_reload": {
+          "before_sha256": "d75ddd98dee4df357d72a59479f37e18abe5416212db51710013d6223acbd87a",
+          "after_sha256": "d75ddd98dee4df357d72a59479f37e18abe5416212db51710013d6223acbd87a",
+          "bitwise_equal": true
+        },
+        "prepared_case": {
+          "before_sha256": "1f178ad3e4f08509828c335aaf7a396dee70c216eeee5a680189cac040b3ee66",
+          "after_sha256": "1f178ad3e4f08509828c335aaf7a396dee70c216eeee5a680189cac040b3ee66",
+          "bitwise_equal": true
+        },
+        "coarse_evaluation": {
+          "before_sha256": "20bb405047b8ec89e748704b11d0a30ffbcc3f5d519bc9f9e0f4516acf5bbdc0",
+          "after_sha256": "20bb405047b8ec89e748704b11d0a30ffbcc3f5d519bc9f9e0f4516acf5bbdc0",
+          "bitwise_equal": true
+        }
+      },
+      "preprocess_corrections": "t=0s reading_time_sigma_s 1->0.1 (video frame-resolved readings)"
+    },
+    {
+      "case": "data/kinu_29_light/4:11/kinu29_light_20g_flow_profile.csv",
+      "checks": {
+        "params": {
+          "before_sha256": "542159b2d5273b568e0e178d88cc3146ebf5df91c5a06901591473cbb4c1cc5d",
+          "after_sha256": "542159b2d5273b568e0e178d88cc3146ebf5df91c5a06901591473cbb4c1cc5d",
+          "bitwise_equal": true
+        },
+        "full_reload": {
+          "before_sha256": "0b16368ffc0bd4bf064fedc7d89fa265ea08fa8c603686e8688232b1a2cca03a",
+          "after_sha256": "0b16368ffc0bd4bf064fedc7d89fa265ea08fa8c603686e8688232b1a2cca03a",
+          "bitwise_equal": true
+        },
+        "prepared_case": {
+          "before_sha256": "1c5c8e5d97eb529c2a5b26a04b3a7cfea0d0f9a0ed0203d9bb8b097fd4ce99da",
+          "after_sha256": "1c5c8e5d97eb529c2a5b26a04b3a7cfea0d0f9a0ed0203d9bb8b097fd4ce99da",
+          "bitwise_equal": true
+        },
+        "coarse_evaluation": {
+          "before_sha256": "dd28b2f5414b403c43b027dfedaf778a1b2df2af1b57eefb9d198aee03ab0ad9",
+          "after_sha256": "dd28b2f5414b403c43b027dfedaf778a1b2df2af1b57eefb9d198aee03ab0ad9",
+          "bitwise_equal": true
+        }
+      },
+      "preprocess_corrections": "t=142s time_s 142->139.4 (scale_timer_rate 1.0186 (all rows t/1.0186));t=24.5435s v_in_ml 46.7->46.8 (scale_drift_running_max);t=29.4522s v_in_ml 46.6->46.8 (scale_drift_running_max);t=49.087s v_in_ml 121.4->121.5 (scale_drift_running_max);t=63.8131s v_in_ml 170.2->170.3 (scale_drift_running_max);t=68.7218s v_in_ml 170.1->170.3 (scale_drift_running_max);t=83.4479s v_in_ml 241->241.1 (scale_drift_running_max);t=88.3566s v_in_ml 241->241.1 (scale_drift_running_max);t=93.2653s v_in_ml 240.8->241.1 (scale_drift_running_max);t=117.809s v_in_ml 302.6->302.7 (scale_drift_running_max);t=122.717s v_in_ml 302.4->302.7 (scale_drift_running_max);t=127.626s v_in_ml 302.3->302.7 (scale_drift_running_max);t=132.535s v_in_ml 302.1->302.7 (scale_drift_running_max);t=139.407s v_in_ml 302.1->302.7 (scale_drift_running_max);t=73.6305s pour_start_s 72.65->69.82 (pour_rate_cap 8.56 g/s (raw 29.8 g/s));t=72.6487s v_in_ml 173.6->194.5 (pour_rate_cap 8.56 g/s)"
+    },
+    {
+      "name": "showcase",
+      "before_sha256": "a1660300abfb9850c9a765e5fb9219813997d11ae8ed5adbc39964e00ae213dc",
+      "after_sha256": "a1660300abfb9850c9a765e5fb9219813997d11ae8ed5adbc39964e00ae213dc",
+      "bitwise_equal": true
+    },
+    {
+      "name": "protocol",
+      "before_sha256": "73f18cf1c711601861688be56e4be03ed6cb8e046d7b7a4a374b491c41094685",
+      "after_sha256": "73f18cf1c711601861688be56e4be03ed6cb8e046d7b7a4a374b491c41094685",
+      "bitwise_equal": true
+    }
+  ],
+  "relative_import_graph_acyclic": true,
+  "relative_import_graph": {
+    "__init__": [
+      "analysis",
+      "benchmark",
+      "constant",
+      "core",
+      "evaluation",
+      "fitting",
+      "identifiability",
+      "measured_io",
+      "observation",
+      "params",
+      "psd",
+      "viz"
+    ],
+    "__main__": [
+      "analysis",
+      "benchmark",
+      "calibrated_state",
+      "core",
+      "fit_config",
+      "fitting",
+      "identifiability",
+      "report",
+      "showcase_state",
+      "viz"
+    ],
+    "analysis": [
+      "benchmark",
+      "core",
+      "identifiability",
+      "measured_io",
+      "params",
+      "viz"
+    ],
+    "benchmark": [
+      "calibrated_state",
+      "evaluation",
+      "fit_config",
+      "fitting",
+      "measured_io",
+      "params"
+    ],
+    "calibrated_state": [
+      "measured_io",
+      "params"
+    ],
+    "calibration_state": [],
+    "constant": [],
+    "core": [
+      "params"
+    ],
+    "evaluation": [
+      "calibration_state",
+      "core",
+      "fit_config",
+      "measured_io",
+      "observation",
+      "params",
+      "preprocess"
+    ],
+    "fit_config": [
+      "measured_io",
+      "params"
+    ],
+    "fitting": [
+      "calibrated_state",
+      "calibration_state",
+      "core",
+      "evaluation",
+      "fit_config",
+      "measured_io",
+      "observation",
+      "params",
+      "viz"
+    ],
+    "identifiability": [
+      "benchmark",
+      "calibrated_state",
+      "evaluation",
+      "fit_config",
+      "params"
+    ],
+    "measured_io": [
+      "params"
+    ],
+    "observation": [
+      "measured_io",
+      "params"
+    ],
+    "params": [
+      "calibration_state",
+      "constant",
+      "psd"
+    ],
+    "preprocess": [
+      "measured_io"
+    ],
+    "psd": [],
+    "report": [],
+    "showcase_state": [
+      "calibrated_state",
+      "measured_io",
+      "params",
+      "preprocess"
+    ],
+    "viz": [
+      "core",
+      "fit_config",
+      "measured_io",
+      "params",
+      "showcase_state"
+    ]
+  }
+}

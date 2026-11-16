@@ -1,0 +1,39 @@
+=== Measured Flow Fit (sigma-normalised chi2) ===
+  CSV            : data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv
+  profile        : video (data/kinu_29_light/4:12/kinu29_light_20g_flow_profile_video.csv); time_base real_s, timer rate 1.0, sigma_t 0.1 s, stride 5.0
+  chi2           : 10.07   (data 9.70 + prior 0.37)
+  reduced chi2   : 0.36   (dof 27, N_obs 31)
+  --- chi2 breakdown ---
+    server_temp_series:       5.12  ( 52.8%)
+    volume          :       4.58  ( 47.2%)
+    stop_time       :       0.01  (  0.1%)
+    extracted_mass  :       0.00  (  0.0%)
+    cup_temp        :       0.00  (  0.0%)
+    prior:k_beta_psd:       0.00
+    prior:U_liquid_dripper:       0.34
+    prior:sat_rel_perm_exp:       0.03
+    prior:ext:tau_tort:       0.00
+  --- residual structure (V_out) ---
+    lag-1 autocorr : +0.342   (white noise ~ 0)
+    Durbin-Watson  : 1.304   (white noise ~ 2)
+    runs-test z    : -3.06   (|z| < 2 = random)
+  --- parameters ---
+    live params    : k;sat_rel_perm_exp;tau_wet_s;U_liquid_dripper_W_m2K
+    k              : 6.7519e-11 m^2  CI95 [6.649e-11, 7.042e-11]
+    sat_rel_perm_n : 3.255  CI95 [2.245, 4.376]   (prior 3.0, sigma 0.20 dex)
+    k_beta         : 2.5148e+03 1/m^3 [FIXED = PSD prior]
+      prior (PSD)  : 2.5148e+03 (sigma 0.30 dex, frozen at fit start)
+    tau_lag        : 0.500 s [FIXED, Class B geometry]
+    tau_wet        : 10.00 s  CI95 [-inf, 16.07]   bounds 10;60  [AT BOUND]
+    U_liq_dripper  : 253.6 W/m2K  CI95 [183.6, 361.5]
+    lambda_server  : 3.700e-04 1/s [FIXED, physical estimate]
+  --- diagnostics (not in loss) ---
+    V_out RMSE     : 2.64 mL
+    q_out RMSE     : 0.500 mL/s
+    retention RMSE : 2.66 mL (final model 53.7 vs obs 52.9, incl. paper 0.0)
+    cup stop error : +0.22 s
+    cup temp error : -0.41 degC (read at t = 132 s)
+    TDS error      : -0.01 g/L (measured V_out denominator)
+    [video thermal, not in loss] server RMSE 4.15 degC (bias -2.52, n 96); outflow RMSE 2.66 degC (bias -0.81, n 76)
+    water residual : 2.63e-13 mL   clip 0.00%
+    stage7 skipped : no_chi2_improvement

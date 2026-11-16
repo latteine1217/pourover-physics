@@ -1,0 +1,8 @@
+................................................/Users/latteine/Documents/coding/pour-over/tests/test_f12a_observation.py:308: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/sy/4lkxcv8s3nn8m3f5jl96ryf80000gn/T/tmpdycef0zx/summary.csv' mode='r' encoding='UTF-8'>
+  row = next(csv.DictReader(open(out)))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..........................s........................................................................................................................
+----------------------------------------------------------------------
+Ran 195 tests in 13.605s
+
+OK (skipped=1)

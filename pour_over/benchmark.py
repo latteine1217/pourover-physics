@@ -15,26 +15,29 @@ from pathlib import Path
 
 import numpy as np
 
-from .fitting import (
+from .calibrated_state import (
     DEFAULT_MEASURED_FLOW_CSV,
     DEFAULT_MEASURED_FLOW_FIT_PLOT,
     DEFAULT_MEASURED_FLOW_FIT_SUMMARY,
+    load_calibrated_state,
+    summary_float as _summary_float,
+    summary_path_for as _summary_path_for,
+)
+from .fit_config import (
     EXTRACTION_FIT_PARAMS,
     MEASUREMENT_SIGMA,
     SOLVER_FINE,
     WHITENESS_REPORT_KEYS,
-    evaluate_measured_flow_fit,
-    fit_measured_benchmark,
-    thermal_series_summary,
 )
-from .measured_io import DRAINED_LOG_BIAS_NOTE, load_flow_profile_csv, _measured_setup_overrides
-from .params import V60Params, RoastProfile
+from .evaluation import evaluate_measured_flow_fit, thermal_series_summary
+from .measured_io import DRAINED_LOG_BIAS_NOTE
+from .params import V60Params
 
 
 # 四個 measured case（F10，2026-09-27）：三個有錄影的 case（影片版 profile 由 loader 自動選用；
 # kinu29 4:12 為 canonical）+ 無錄影的 kinu29 4:11（紀錄表，帶 `drained_log_bias_suspected`）。
 DEFAULT_BENCHMARK_CASES: tuple[str, ...] = (
-    "data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv",
+    DEFAULT_MEASURED_FLOW_CSV,
     "data/kinu_27_light/4:12/kinu27_light_20g_flow_profile.csv",
     "data/kinu_28_light/4:20/kinu28_light_20g_flow_profile.csv",
     "data/kinu_29_light/4:11/kinu29_light_20g_flow_profile.csv",
@@ -43,36 +46,12 @@ DEFAULT_BENCHMARK_CASES: tuple[str, ...] = (
 # data_quality_flags → 揭露文字（benchmark CSV 的 `data_quality_notes` 欄）。
 DATA_QUALITY_NOTES: dict[str, str] = {
     "drained_log_bias_suspected": DRAINED_LOG_BIAS_NOTE,
-    # F11：分享壺探頭讀值不滿足瞬混節點的量測能量閉合（見 fitting.SERVER_ENERGY_CLOSURE_TOL_ML）。
+    # F11：分享壺探頭讀值不滿足瞬混節點的量測能量閉合（見 fit_config.SERVER_ENERGY_CLOSURE_TOL_ML）。
     "server_probe_not_mixed_mean": (
         "分享壺溫探頭讀值與量測能量閉合不符（有效熱容中位數偏離容器常數 > 16 mL，"
         "且停流後無熱源仍回升數 °C）：壺內分層 / 探頭貼底讀冷層；時序不進 χ²，改用停流後單點杯溫"
     ),
 }
-
-
-def _summary_path_for(csv_path: str | Path) -> Path:
-    """
-    找出某個 flow case 對應的 calibrated summary 路徑。
-
-    What: 先找同目錄的短 stem `*_flow_fit_summary.csv`；沒有才退回 legacy
-          `*_flow_fit_*_summary.csv`；都沒有則由 flow CSV 檔名推導出短 stem。
-    Why:  每個 case 的 calibrated state 必須來自**自己**的目錄；
-          共用 canonical summary 會讓跨 case 比較變成比同一組參數（AUD）。
-          短 stem 優先（F6，2026-09-24）：legacy stem
-          `…_psd_clog_impactrelief_wetbedchi_180s` 內嵌的機制名在 F2b/F3 之後
-          已不存在，且舊檔留在目錄裡時 glob 會先撞到舊模型的值。
-    """
-    case_dir = Path(csv_path).resolve().parent
-    stem = Path(csv_path).name.replace("_flow_profile.csv", "")
-    preferred = case_dir / f"{stem}_flow_fit_summary.csv"
-    if preferred.exists():
-        return preferred
-    hits = sorted(case_dir.glob("*_flow_fit_summary.csv")) or \
-        sorted(case_dir.glob("*_flow_fit_*_summary.csv"))
-    if hits:
-        return hits[0]
-    return preferred
 
 
 def _relative_to_project(path: Path) -> str:
@@ -84,30 +63,20 @@ def _relative_to_project(path: Path) -> str:
         return str(path)
 
 
-def _summary_float(summary: dict, key: str, default=None):
-    """從 summary 讀浮點數；缺欄或空字串回 `default`（向後相容舊 summary）。"""
-    raw = summary.get(key)
-    if raw is None or str(raw).strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
 def _load_measured_benchmark_state(
     csv_path: str | Path,
     summary_path: str | Path,
     *,
     refit: bool,
     verbose: bool,
+    transfer_source: V60Params | None = None,
 ) -> tuple[V60Params, dict]:
     """
     取得 measured benchmark 的目前校準狀態。
 
     What:
-        優先讀取既有 summary CSV；若檔案不存在或指定 `refit=True`，
-        則直接重跑正式 measured benchmark fitting。
+        讀取既有 summary CSV；只有指定 `refit=True` 才重跑 fitting，
+        evaluation 缺檔直接報錯，避免唯讀評估覆寫校準產物。
 
         新 summary 欄位（`U_liquid_dripper_fit`、凍結的 `k_beta_prior_psd`、
         `extraction_fit_param_names/values`）會被讀入；缺欄時 fallback 到
@@ -122,7 +91,9 @@ def _load_measured_benchmark_state(
     flow_path = Path(csv_path) if csv_path is not None else Path(DEFAULT_MEASURED_FLOW_CSV)
     summary_csv = Path(summary_path) if summary_path is not None else Path(DEFAULT_MEASURED_FLOW_FIT_SUMMARY)
 
-    if refit or not summary_csv.exists():
+    if refit:
+        from .fitting import fit_measured_benchmark
+
         # plot 路徑由該 case 的 summary 推導（F10）：舊版一律寫 canonical 的
         # DEFAULT_MEASURED_FLOW_FIT_PLOT，非 canonical case 重擬時會覆寫 canonical 的圖。
         plot_path = (Path(str(summary_csv)[: -len("_summary.csv")] + ".png")
@@ -134,127 +105,32 @@ def _load_measured_benchmark_state(
             verbose=verbose,
         )
 
-    prof = load_flow_profile_csv(flow_path)
+    state = load_calibrated_state(flow_path, summary_csv, verbose=verbose)
+    params_fit = state.params
+    prof = state.profile
     meta = prof["meta"]
-    with summary_csv.open("r", encoding="utf-8", newline="") as f:
-        summary = next(csv.DictReader(f))
-
-    roast_map = {
-        "light": RoastProfile.LIGHT,
-        "medium": RoastProfile.MEDIUM,
-        "dark": RoastProfile.DARK,
-    }
+    summary = state.summary
     roast_key = meta["roast"].strip().lower()
-    profile = roast_map.get(roast_key)
-    if profile is None:
-        raise ValueError(f"未知烘焙度：{meta['roast']}")
-
-    params_base = V60Params.for_roast(profile)
-    measured_overrides = _measured_setup_overrides(meta, flow_csv_path=flow_path)
-    measured_overrides["lambda_server_ambient"] = _summary_float(
-        summary, "server_cooling_lambda_fit",
-        _summary_float(summary, "lambda_server_ambient",
-                       measured_overrides.get("lambda_server_ambient", 0.0)),
-    )
-    # 熱端：新欄位 `U_liquid_dripper_fit` 優先；缺欄才用舊的 λ（DEPRECATED 路徑）。
-    u_fit = _summary_float(summary, "U_liquid_dripper_fit")
-    if u_fit is not None and np.isfinite(u_fit) and u_fit > 0.0:
-        measured_overrides["U_liquid_dripper_W_m2K"] = float(u_fit)
-    else:
-        lam_fit = _summary_float(summary, "lambda_liquid_dripper_fit")
-        if lam_fit is not None:
-            measured_overrides["lambda_liquid_dripper"] = float(lam_fit)
-
-    params_fit_kwargs = dict(
-        dose_g=float(meta["dose_g"]),
-        h_bed=float(meta["bed_height_cm"]) / 100.0,
-        T_brew=float(meta["brew_temp_C"]) + 273.15,
-        k=float(summary["k_fit"]),
-        k_beta=float(summary["k_beta_fit"]),
-        # pref flow 讀 `*_fit`（fit 結束時模型實際用的值），`*_fixed` 只作缺欄 fallback。
-        # 語意（F6d）：`*_fixed` 是 stage 4 **搜尋時**固定的 open_rate / tau_decay（設定值），
-        # 不是模型狀態；stage 4 reject 時模型的 coeff = 0、open_rate = 預設 0。
-        # 舊版優先讀 `*_fixed`，reject 時會把 open_rate 0.254 帶進一個 coeff = 0 的模型；
-        # 那在物理上無作用，卻經 RK45 步長控制讓 canonical reload χ² 比 fit 高 8.05
-        # （F6c §3.2）。`params.d_preferential_flow_dt` 的非作用態 gate 已從根上消除
-        # 這條耦合，這裡改讀 `*_fit` 是讓 reload 的參數在語意上也等於 fit 的參數。
-        pref_flow_coeff=_summary_float(summary, "pref_flow_coeff_fit", 0.0),
-        pref_flow_open_rate=_summary_float(
-            summary, "pref_flow_open_rate_fit",
-            _summary_float(summary, "pref_flow_open_rate_fixed", 0.0)),
-        pref_flow_tau_decay=_summary_float(
-            summary, "pref_flow_tau_decay_fit",
-            _summary_float(summary, "pref_flow_tau_decay_fixed", params_base.pref_flow_tau_decay)),
-        sat_rel_perm_exp=_summary_float(summary, "sat_rel_perm_exp_fit", params_base.sat_rel_perm_exp),
-    )
-
-    # 兩條 reload 路徑都先確認欄位仍存在於 `V60Params`：萃取端與水力 closure 正在
-    # 被 F2b/F3 重寫，舊 summary 記的欄位名隨時可能不再是模型的一部分。
-    # 「讀舊 summary」是向後相容路徑，它**不該**因為模型演進而 crash。
-    valid_fields = {f.name for f in dataclasses.fields(params_base)}
-    dropped: list[str] = []
-
-    def _set_if_valid(name: str, value: float) -> None:
-        if name in valid_fields:
-            params_fit_kwargs[name] = float(value)
-        else:
-            dropped.append(name)
-
-    # `sat_rel_perm_residual`：F2b 之後預設為 0，因為殘餘飽和已由顯式狀態 `V_imm`
-    # 攜帶。舊 summary 記的 0.18 若 reload 回來，同一份保水會被記兩次
-    # （Corey 的 S_r 一次、V_imm 一次），模型行為與重擬當下不同。
-    # 規則：params 預設為 0（= 新模型語意）時，忽略 summary 的非零舊值。
-    sat_res_summary = _summary_float(summary, "sat_rel_perm_residual_fit")
-    if float(params_base.sat_rel_perm_residual) == 0.0 and sat_res_summary not in (None, 0.0):
-        if verbose:
-            print(f"  [reload] 忽略舊 summary 的 sat_rel_perm_residual_fit="
-                  f"{sat_res_summary:.3g}（F2b 後殘餘飽和由 V_imm 攜帶，預設 0）")
-    elif sat_res_summary is not None:
-        _set_if_valid("sat_rel_perm_residual", sat_res_summary)
-
-    # F2b 的 `tau_wet_s`：summary 有就用，沒有就留 params 預設。
-    tau_wet_summary = _summary_float(summary, "tau_wet_s_fit")
-    if tau_wet_summary is not None and tau_wet_summary > 0.0:
-        _set_if_valid("tau_wet_s", tau_wet_summary)
-
-    # stage 7 參數：新格式（表驅動）優先，舊格式作 fallback。
-    ext_names = str(summary.get("extraction_fit_param_names", "") or "").strip()
-    ext_values = str(summary.get("extraction_fit_param_values", "") or "").strip()
-    if ext_names and ext_values:
-        for name, raw in zip(ext_names.split(";"), ext_values.split(";")):
-            if name and raw:
-                _set_if_valid(name, float(raw))
-    else:
-        # 舊 summary 的萃取欄位（`k_ext_*_coef_fit`）在 F3 之後已不是模型的一部分，
-        # `_set_if_valid` 會把它們安全略過。
-        # **`max_EY_fit` 刻意不再回讀**：F3 之後 `max_EY` 是凍結的 roast prior
-        # （AGENTS.md §4.D）。canonical summary 記的 0.3725 超過文獻上限 0.32，
-        # 是 stage 7 與已凍結的 `fast_fraction` 簡併後撞出來的（AUD-3）；
-        # 把它讀回來等於讓一個超物理的可萃取總量繼續驅動 benchmark baseline。
-        for legacy_key, field in (
-            ("k_ext_slow_coef_fit", "k_ext_slow_coef"),
-            ("k_ext_fast_coef_fit", "k_ext_fast_coef"),
-        ):
-            val = _summary_float(summary, legacy_key)
-            if val is not None and val > 0.0:
-                _set_if_valid(field, val)
-    if dropped and verbose:
-        print(f"  [reload] summary 記錄的欄位已不存在於目前的 V60Params，已略過："
-              f"{', '.join(sorted(set(dropped)))}")
-
-    params_fit = dataclasses.replace(params_base, **params_fit_kwargs, **measured_overrides)
-    tau_lag_s = float(summary["tau_lag_s"])
-    # 凍結的 PSD prior anchor：有就用 summary 的，沒有才回退到 params 自算值。
-    k_beta_prior_frozen = _summary_float(summary, "k_beta_prior_psd")
-
-    # dof 必須用**那一次 fit 實際的 live 參數數**，不是模組預設值。
-    # Why（F6b）：`DEFAULT_LIVE_PARAM_COUNT` 是「全部 stage 都接受」時的上限，
-    # 但 stage 4/5/6/7 各自可能 reject（canonical 這次就 reject 了 stage 4 與 7）。
-    # 用預設值 reload 會把沒動過的參數也算成自由度，於是同一組參數在 fit 與
-    # reload 兩條路徑上得到不同的 dof（實測 28 vs 27）與不同的 reduced χ²。
-    # summary 的 `fit_live_param_names` 是這件事的單一來源。
-    live_names = str(summary.get("fit_live_param_names", "") or "").strip()
-    n_live_summary = len([x for x in live_names.split(";") if x]) if live_names else None
+    if transfer_source is not None:
+        # Transfer only calibrated closure values. Measured case inputs and the
+        # target case PSD remain local to the evaluated case; k_beta is likewise
+        # kept at the target PSD-derived value rather than copied from primary.
+        transfer_fields = (
+            "k", "sat_rel_perm_exp", "tau_wet_s",
+            "U_liquid_dripper_W_m2K", "lambda_server_ambient",
+            "pref_flow_coeff", "pref_flow_open_rate", "pref_flow_tau_decay",
+            "tau_tort", "psi", "wetbed_rev_gain",
+        )
+        transfer_kwargs = {
+            name: getattr(transfer_source, name)
+            for name in transfer_fields
+            if hasattr(params_fit, name) and hasattr(transfer_source, name)
+        }
+        params_fit = dataclasses.replace(params_fit, **transfer_kwargs)
+    tau_lag_s = state.tau_lag_s
+    k_beta_prior_frozen = state.k_beta_prior_psd
+    live_names = state.fit_live_param_names
+    n_live_summary = state.n_fit_params
     eval_info = evaluate_measured_flow_fit(
         flow_path, params_fit, tau_lag_s=tau_lag_s,
         solver=SOLVER_FINE,
@@ -424,12 +300,17 @@ def _evaluate_case(
     refit: bool,
     verbose: bool,
     limits: dict,
+    transfer_source: V60Params | None = None,
 ) -> dict:
     """對單一 case 載入 calibrated state、套 gates，回傳一列結果。"""
     flow_path = Path(csv_path)
     summary_csv = Path(summary_path) if summary_path is not None else _summary_path_for(flow_path)
     params_fit, info = _load_measured_benchmark_state(
-        flow_path, summary_csv, refit=refit, verbose=verbose
+        flow_path,
+        summary_csv,
+        refit=refit,
+        verbose=verbose,
+        transfer_source=transfer_source,
     )
 
     # V_RMSE 相對值：分母用**量測**末值（舊版用模型 v_out，模型偏大時分母跟著
@@ -502,6 +383,7 @@ def _evaluate_case(
         "csv_path": str(flow_path),
         # 相對路徑：這份 CSV 會進版控，絕對路徑會把本機 home 目錄寫進 artifact
         "summary_path": _relative_to_project(summary_csv),
+        "evaluation_mode": "transfer_from_primary" if transfer_source is not None else "case_calibrated",
         # 量測紀錄品質旗標（F6b）：非空代表該 case 的校準值受量測紀錄限制，
         # 不得當成獨立的交叉驗證結果（見 measured_io.flow_profile_quality_flags）。
         "data_quality_flags": ";".join(info.get("data_quality_flags", []) or []),
@@ -606,13 +488,16 @@ def run_benchmark_suite(
     refit: bool = True,
     verbose: bool = True,
     thresholds: dict | None = None,
+    transfer_source: V60Params | None = None,
 ) -> dict:
     """
     執行 benchmark / regression suite（可對多個 case 逐一跑）。
 
     What:
-        對 `cases` 中的每個 measured case 載入（或重擬）calibrated state，
-        套用 `_default_gate_limits()` 的 gates，輸出一列一 case 的 CSV。
+        對 `cases` 中的每個 measured case 載入（或重擬）state，套用
+        `_default_gate_limits()` 的 gates，輸出一列一 case 的 CSV。若提供
+        `transfer_source`，只把 primary 的 closure parameters 帶到 target case，
+        並保留 target 的 measured inputs / PSD。
         `cases=None` 時：若顯式給了 `csv_path` 就只跑該 case，否則跑
         `DEFAULT_BENCHMARK_CASES` 四個。
 
@@ -641,7 +526,14 @@ def run_benchmark_suite(
                 print(f"  [skip] 找不到 case CSV：{case_csv}")
             continue
         results.append(
-            _evaluate_case(case_csv, case_summary, refit=refit, verbose=verbose, limits=limits)
+            _evaluate_case(
+                case_csv,
+                case_summary,
+                refit=refit,
+                verbose=verbose,
+                limits=limits,
+                transfer_source=transfer_source,
+            )
         )
     if not results:
         raise FileNotFoundError("沒有任何可用的 benchmark case")

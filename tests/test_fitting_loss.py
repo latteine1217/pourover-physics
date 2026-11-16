@@ -19,11 +19,13 @@ Why:
 
 import math
 import unittest
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 from pour_over import fitting
+from pour_over.evaluation import evaluate_measured_flow_fit
 from pour_over.fitting import (
     EXTRACTION_FIT_PARAMS,
     MEASUREMENT_SIGMA,
@@ -46,6 +48,16 @@ CANONICAL_CSV = Path("data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv"
 CANONICAL_SUMMARY_PATH = Path("data/kinu_29_light/4:12/kinu29_light_20g_flow_fit_summary.csv")
 LOG_411_CSV = Path("data/kinu_29_light/4:11/kinu29_light_20g_flow_profile.csv")
 KINU27_CSV = Path("data/kinu_27_light/4:12/kinu27_light_20g_flow_profile.csv")
+
+
+@lru_cache(maxsize=1)
+def _evaluation_result():
+    """跨越評估 interface 驗證 loss，避免搬檔後原始碼字串檢查失去作用。"""
+    from pour_over.params import RoastProfile, V60Params
+
+    return evaluate_measured_flow_fit(
+        CANONICAL_CSV, V60Params.for_roast(RoastProfile.LIGHT), TAU_LAG_FIXED_S,
+    )
 
 
 class TestChi2Units(unittest.TestCase):
@@ -77,8 +89,7 @@ class TestChi2Units(unittest.TestCase):
         """
         self.assertIn("retention_ml", MEASUREMENT_SIGMA)
         self.assertGreater(MEASUREMENT_SIGMA["retention_ml"], 0.0)
-        src = Path(fitting.__file__).read_text(encoding="utf-8")
-        self.assertNotIn('terms["retention"]', src)
+        self.assertNotIn("retention", _evaluation_result()["chi2_terms"])
 
     def test_retained_mass_is_algebraically_derived(self):
         """
@@ -121,21 +132,23 @@ class TestRemovedTerms(unittest.TestCase):
     """velocity 項與 phys_penalty 必須從 loss 中消失。"""
 
     def test_no_velocity_term_in_chi2(self):
-        src = Path(fitting.__file__).read_text(encoding="utf-8")
         # velocity 只能作為診斷指標出現，不得進入 chi2_terms
-        self.assertNotIn('terms["velocity"]', src)
-        self.assertNotIn('terms["velocity_rmse"]', src)
+        terms = _evaluation_result()["chi2_terms"]
+        self.assertNotIn("velocity", terms)
+        self.assertNotIn("velocity_rmse", terms)
 
     def test_no_phys_penalty(self):
-        src = Path(fitting.__file__).read_text(encoding="utf-8")
-        # 只准出現在說明為何移除它的註解/docstring 裡，不得是可執行的賦值
-        self.assertNotIn("phys_penalty +=", src)
-        self.assertNotIn("phys_penalty = 0.0", src)
+        result = _evaluation_result()
+        self.assertNotIn("phys_penalty", result["chi2_terms"])
+        self.assertAlmostEqual(
+            result["chi2"],
+            sum(result["chi2_terms"].values()) + sum(result["chi2_prior_terms"].values()),
+            places=9,
+        )
 
     def test_velocity_rmse_is_reported_as_diagnostic(self):
         """q_RMSE 仍要回報（診斷），只是不進 loss。"""
-        src = Path(fitting.__file__).read_text(encoding="utf-8")
-        self.assertIn('"velocity_rmse"', src)
+        self.assertIn("velocity_rmse", _evaluation_result())
 
 
 class TestPsdPrior(unittest.TestCase):
@@ -188,8 +201,7 @@ class TestPsdPrior(unittest.TestCase):
         lo, hi = fitting.TAU_LAG_BOUNDS_S
         self.assertGreaterEqual(TAU_LAG_FIXED_S, lo)
         self.assertLessEqual(TAU_LAG_FIXED_S, hi)
-        src = Path(fitting.__file__).read_text(encoding="utf-8")
-        self.assertNotIn('prior_terms["tau_lag"]', src)
+        self.assertNotIn("tau_lag", _evaluation_result()["chi2_prior_terms"])
 
 
 class TestStage7Gate(unittest.TestCase):

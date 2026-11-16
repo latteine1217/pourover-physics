@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "run_id": "20261112T084908Z",
+  "generated_at": "2026-11-12T08:49:50.317052+00:00",
+  "mode": "evaluation_only",
+  "primary_case": "kinu29/4:12",
+  "transfer_cases": [
+    "kinu_27_light_4:12",
+    "kinu_28_light_4:20",
+    "kinu_29_light_4:11"
+  ],
+  "overall_status": "FAIL",
+  "runtime_s": 42.214126457998645,
+  "runtime_warn_limit_s": 300.0,
+  "runtime_warning": false,
+  "artifact_status": "PASS",
+  "markdown_path": "data/reports/latest_benchmark_run.md",
+  "json_path": "data/reports/latest_benchmark_run.json",
+  "solver": {
+    "n_eval": 1800,
+    "rtol": 1e-07,
+    "atol": 1e-09,
+    "max_step": 0.5
+  },
+  "stages": [
+    {
+      "name": "canonical_calibration",
+      "status": "SKIP",
+      "runtime_s": 0.0,
+      "outputs": [
+        "data/kinu_29_light/4:12/kinu29_light_20g_flow_fit_summary.csv"
+      ],
+      "note": "evaluation mode：不重新擬合",
+      "runtime_warn_limit_s": 180.0,
+      "runtime_warning": false
+    },
+    {
+      "name": "benchmark_evaluation",
+      "status": "FAIL",
+      "runtime_s": 1.0897309159990982,
+      "outputs": [
+        "data/benchmark_suite_summary.csv"
+      ],
+      "runtime_warn_limit_s": 180.0,
+      "runtime_warning": false
+    },
+    {
+      "name": "identifiability",
+      "status": "PASS",
+      "runtime_s": 40.839820374996634,
+      "outputs": [
+        "data/kinu29_fit_identifiability_slices.csv",
+        "data/kinu29_fit_identifiability_heatmap.png"
+      ],
+      "runtime_warn_limit_s": 180.0,
+      "runtime_warning": false
+    }
+  ],
+  "case_results": [
+    {
+      "case_id": "kinu_29_light_4:12",
+      "status": "PASS",
+      "reduced_chi2": 0.374895361399381,
+      "residual_whiteness_pass": true,
+      "tds_error_gl": 0.042963865449651806,
+      "evaluation_mode": "transfer_from_primary"
+    },
+    {
+      "case_id": "kinu_27_light_4:12",
+      "status": "FAIL",
+      "reduced_chi2": 2.815333902464534,
+      "residual_whiteness_pass": true,
+      "tds_error_gl": 1.6249588433858442,
+      "evaluation_mode": "transfer_from_primary"
+    },
+    {
+      "case_id": "kinu_28_light_4:20",
+      "status": "FAIL",
+      "reduced_chi2": 3.5797415543765254,
+      "residual_whiteness_pass": false,
+      "tds_error_gl": -0.47487285449316374,
+      "evaluation_mode": "transfer_from_primary"
+    },
+    {
+      "case_id": "kinu_29_light_4:11",
+      "status": "FAIL",
+      "reduced_chi2": 11.40306253983678,
+      "residual_whiteness_pass": false,
+      "tds_error_gl": 1.8154201920781539,
+      "evaluation_mode": "transfer_from_primary"
+    }
+  ],
+  "identifiability": {
+    "baseline_reduced_chi2": 0.374895361399381,
+    "dof_mismatches": 0,
+    "slices_csv_path": "data/kinu29_fit_identifiability_slices.csv",
+    "heatmap_path": "data/kinu29_fit_identifiability_heatmap.png",
+    "judgement_rows": [
+      {
+        "param": "k",
+        "local_span": 23.453199309113568,
+        "wide_span": 134.1187702469425,
+        "level": "hard",
+        "in_fit": true,
+        "dof_mismatch": false,
+        "advice": "保留自由度（95% 可辨識）"
+      },
+      {
+        "param": "k_beta",
+        "local_span": 0.43802186486888495,
+        "wide_span": 1.5451994882746138,
+        "level": "medium",
+        "in_fit": false,
+        "dof_mismatch": false,
+        "advice": "可保留，但需另一參數凍結配合"
+      },
+      {
+        "param": "wetbed_rev_gain",
+        "local_span": 0.24262608583440048,
+        "wide_span": 0.9965658293060518,
+        "level": "weak",
+        "in_fit": false,
+        "dof_mismatch": false,
+        "advice": "建議凍結（Δχ² < 1σ）"
+      },
+      {
+        "param": "sat_rel_perm_exp",
+        "local_span": 0.9351931323600127,
+        "wide_span": 3.426601687330102,
+        "level": "medium",
+        "in_fit": true,
+        "dof_mismatch": false,
+        "advice": "可保留，但需另一參數凍結配合"
+      },
+      {
+        "param": "psi",
+        "local_span": 0.42352778986007955,
+        "wide_span": 1.279237259409241,
+        "level": "medium",
+        "in_fit": false,
+        "dof_mismatch": false,
+        "advice": "可保留，但需另一參數凍結配合"
+      },
+      {
+        "param": "tau_lag_s",
+        "local_span": 0.0715212415581945,
+        "wide_span": 0.21689674894787458,
+        "level": "weak",
+        "in_fit": false,
+        "dof_mismatch": false,
+        "advice": "建議凍結（Δχ² < 1σ）"
+      },
+      {
+        "param": "tau_wet_s",
+        "local_span": 0.3994245609070255,
+        "wide_span": 1.1201911239034708,
+        "level": "medium",
+        "in_fit": true,
+        "dof_mismatch": false,
+        "advice": "可保留，但需另一參數凍結配合"
+      },
+      {
+        "param": "tau_tort",
+        "local_span": 1.2998592325125564,
+        "wide_span": 6.216141808266567,
+        "level": "hard",
+        "in_fit": true,
+        "dof_mismatch": false,
+        "advice": "保留自由度（95% 可辨識）"
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "data/kinu_29_light/4:12/kinu29_light_20g_flow_fit_summary.csv",
+      "kind": "artifact",
+      "label": "kinu29_light_20g_flow_fit_summary",
+      "exists": true,
+      "mtime": 1791361945.3369343,
+      "source_paths": [
+        "data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv"
+      ],
+      "source_mtime": 1790571264.120074,
+      "fresh": true
+    },
+    {
+      "path": "data/benchmark_suite_summary.csv",
+      "kind": "artifact",
+      "label": "benchmark_suite_summary",
+      "exists": true,
+      "mtime": 1794473349.476407,
+      "source_paths": [
+        "data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv",
+        "data/kinu_27_light/4:12/kinu27_light_20g_flow_profile.csv",
+        "data/kinu_28_light/4:20/kinu28_light_20g_flow_profile.csv",
+        "data/kinu_29_light/4:11/kinu29_light_20g_flow_profile.csv"
+      ],
+      "source_mtime": 1790571264.120074,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu29_fit_identifiability_slices.csv",
+      "kind": "artifact",
+      "label": "kinu29_fit_identifiability_slices",
+      "exists": true,
+      "mtime": 1794473361.248802,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu29_fit_identifiability_heatmap.png",
+      "kind": "artifact",
+      "label": "kinu29_fit_identifiability_heatmap",
+      "exists": true,
+      "mtime": 1794473390.31575,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu29_fit_identifiability_heatmap.png",
+      "kind": "figure",
+      "label": "kinu29 fit identifiability heatmap",
+      "exists": true,
+      "mtime": 1794473390.31575,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu29_thermal_identifiability_heatmap.png",
+      "kind": "figure",
+      "label": "kinu29 thermal identifiability heatmap",
+      "exists": true,
+      "mtime": 1790593522.771177,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu_29_light/4:12/kinu29_light_20g_flow_fit.png",
+      "kind": "figure",
+      "label": "kinu29 light 20g flow fit",
+      "exists": true,
+      "mtime": 1791361945.566068,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu_29_light/4:12/kinu29_light_20g_flow_fit_residuals.png",
+      "kind": "figure",
+      "label": "kinu29 light 20g flow fit residuals",
+      "exists": true,
+      "mtime": 1791361945.712852,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu_29_light/4:12/kinu29_light_20g_flow_fit_retention.png",
+      "kind": "figure",
+      "label": "kinu29 light 20g flow fit retention",
+      "exists": true,
+      "mtime": 1791361945.8435903,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "data/kinu_29_light/4:12/kinu29_light_20g_thermal_video_check.png",
+      "kind": "figure",
+      "label": "kinu29 light 20g thermal video check",
+      "exists": true,
+      "mtime": 1791361945.9784992,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "v60_grind.png",
+      "kind": "figure",
+      "label": "v60 grind",
+      "exists": true,
+      "mtime": 1791361963.757161,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "v60_optimal_grind.png",
+      "kind": "figure",
+      "label": "v60 optimal grind",
+      "exists": true,
+      "mtime": 1791361974.203367,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "v60_simulation.png",
+      "kind": "figure",
+      "label": "v60 simulation",
+      "exists": true,
+      "mtime": 1791361962.48759,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "v60_tds.png",
+      "kind": "figure",
+      "label": "v60 tds",
+      "exists": true,
+      "mtime": 1791361962.7172678,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    },
+    {
+      "path": "v60_thermal.png",
+      "kind": "figure",
+      "label": "v60 thermal",
+      "exists": true,
+      "mtime": 1791361964.8341753,
+      "source_paths": [],
+      "source_mtime": null,
+      "fresh": true
+    }
+  ]
+}

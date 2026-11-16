@@ -1,0 +1,170 @@
+{
+  "scope": "architecture compatibility validation; does not replace calibrated baseline",
+  "csv_path": "data/kinu_29_light/4:12/kinu29_light_20g_flow_profile.csv",
+  "solver": {
+    "n_eval": 1800,
+    "rtol": 1e-07,
+    "atol": 1e-09,
+    "max_step": 0.5
+  },
+  "runtime_s": 31.89752491703257,
+  "chi2": 10.071981993301186,
+  "reload_chi2": 10.071981993301186,
+  "roundtrip_exact": true,
+  "reduced_chi2": 0.35934788036375664,
+  "chi2_terms": {
+    "volume": 4.575853227286154,
+    "stop_time": 0.007841878451515667,
+    "cup_temp": 0.0,
+    "server_temp_series": 5.11859107087273,
+    "extracted_mass": 0.0001065932110299975
+  },
+  "durbin_watson": 1.3041254421464163,
+  "residual_lag1": 0.3421931028439555,
+  "fit_live_param_names": "k;sat_rel_perm_exp;tau_wet_s;U_liquid_dripper_W_m2K",
+  "preprocess_corrections": "t=0s reading_time_sigma_s 1->0.1 (video frame-resolved readings)",
+  "params": {
+    "k": 6.751919311059214e-11,
+    "k_beta": 2514.7781304118057,
+    "sat_rel_perm_exp": 3.2546386512782766,
+    "tau_wet_s": 10.000000002277998,
+    "U_liquid_dripper_W_m2K": 253.5873804636601,
+    "tau_tort": 5.0
+  },
+  "multi_start_results": [
+    {
+      "start_idx": 0,
+      "k_init": 2.2752947337576638e-11,
+      "sat_rel_perm_exp_init": 1.5701406721095348,
+      "tau_wet_init_s": 11.648282954532663,
+      "k_beta_init": 3000.0,
+      "k_fit": 6.750710801635671e-11,
+      "k_beta_fit": 2514.7781304118057,
+      "sat_rel_perm_exp_fit": 3.2518310350507535,
+      "tau_wet_s_fit": 10.00000000002136,
+      "tau_lag_fit": 0.5,
+      "rmse_ml": 2.64508852621147,
+      "chi2": 10.072458654797416,
+      "reduced_chi2": 0.3594816718484096,
+      "total_loss": 10.072458654797416
+    },
+    {
+      "start_idx": 1,
+      "k_init": 1.9199608500729203e-10,
+      "sat_rel_perm_exp_init": 3.34328392265201,
+      "tau_wet_init_s": 38.90758444595783,
+      "k_beta_init": 3000.0,
+      "k_fit": 6.749174219685294e-11,
+      "k_beta_fit": 2514.7781304118057,
+      "sat_rel_perm_exp_fit": 3.2478396203141453,
+      "tau_wet_s_fit": 10.000001563521858,
+      "tau_lag_fit": 0.5,
+      "rmse_ml": 2.6451339030168115,
+      "chi2": 10.072807071549484,
+      "reduced_chi2": 0.35955557996782495,
+      "total_loss": 10.072807071549484
+    },
+    {
+      "start_idx": 2,
+      "k_init": 6.751642535441375e-11,
+      "sat_rel_perm_exp_init": 3.254051160461234,
+      "tau_wet_init_s": 10.000000000001698,
+      "k_beta_init": 3000.0,
+      "k_fit": 6.751919311059214e-11,
+      "k_beta_fit": 2514.7781304118057,
+      "sat_rel_perm_exp_fit": 3.2546386512782766,
+      "tau_wet_s_fit": 10.000000002277998,
+      "tau_lag_fit": 0.5,
+      "rmse_ml": 2.644968005612612,
+      "chi2": 10.071981993301186,
+      "reduced_chi2": 0.35934788036375664,
+      "total_loss": 10.071981993301186
+    }
+  ],
+  "stage_timings": [
+    {
+      "stage": "stage1_hydraulic",
+      "wall_s": 2.143957959022373,
+      "process_s": 2.1165670000000003,
+      "wall_over_proc": 1.01294121991998,
+      "nfev": 8
+    },
+    {
+      "stage": "stage2_hydraulic",
+      "wall_s": 2.729095667018555,
+      "process_s": 2.708912,
+      "wall_over_proc": 1.0074508389414476,
+      "nfev": 10
+    },
+    {
+      "stage": "stage4_pref",
+      "wall_s": 3.666491083044093,
+      "process_s": 3.653810000000001,
+      "wall_over_proc": 1.0034706465426753,
+      "nfev": 12
+    },
+    {
+      "stage": "stage5_thermal",
+      "wall_s": 2.944139500032179,
+      "process_s": 2.936330999999999,
+      "wall_over_proc": 1.0026592710536313,
+      "nfev": 9
+    },
+    {
+      "stage": "stage7_extraction",
+      "wall_s": 1.64328616700368,
+      "process_s": 1.6345350000000014,
+      "wall_over_proc": 1.0053539183949434,
+      "nfev": null
+    },
+    {
+      "stage": "final_eval",
+      "wall_s": 0.30112762498902157,
+      "process_s": 0.3003890000000009,
+      "wall_over_proc": 1.0024588949296434,
+      "nfev": 1
+    },
+    {
+      "stage": "profile_ci",
+      "wall_s": 8.605121542001143,
+      "process_s": 8.580419000000001,
+      "wall_over_proc": 1.0028789435575514,
+      "nfev": 28
+    }
+  ],
+  "artifacts": [
+    "calibrated_extraction_quality.png",
+    "calibrated_flow_diagnostics.png",
+    "canonical_flow_fit.png",
+    "canonical_flow_fit_residuals.png",
+    "canonical_flow_fit_retention.png",
+    "canonical_flow_fit_summary.csv",
+    "canonical_thermal_video_check.png",
+    "compatibility.json",
+    "original_flow_fit_summary.csv",
+    "v60_corrections.png",
+    "v60_flavor.png",
+    "v60_grind.png",
+    "v60_grind_comparison.png",
+    "v60_tds_grind.png",
+    "v60_thermal.png",
+    "validation.json"
+  ],
+  "paired_original_fit": {
+    "chi2": 10.071981993301186,
+    "reduced_chi2": 0.35934788036375664,
+    "summary_fields_equal": true,
+    "summary_field_count": 150,
+    "original_summary": "original_flow_fit_summary.csv",
+    "same_seed": 20260924,
+    "starts": 3
+  },
+  "comparison_functions": [
+    "compare_grind",
+    "compare_tds_grind",
+    "compare_corrections",
+    "compare_grind_sizes",
+    "compare_thermal",
+    "compare_flavor"
+  ]
+}
