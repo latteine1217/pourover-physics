@@ -70,7 +70,11 @@ uv sync
 
 Run `uv run python -m pour_over.web` from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/). The Traditional Chinese interface runs locally. Press Ctrl+C in the terminal to stop the service.
 
-The default view replays the Kinu 29 4:12 video case with its preprocessed second-by-second input and saved calibration. The editor approximates the same pours with constant rates. Change the water temperature or pour schedule and select **模擬分段注水** to simulate a custom brew. **重置基準** restores the exact replay and measurement overlay.
+The default view replays the Kinu 29 4:12 video case with its preprocessed second-by-second input and saved calibration. The timeline approximates each pour with a constant rate. Select a segment using its volume button or timeline bar to move both plot cursors to its start and edit its settings. Selection alone leaves the replay active. On desktop, drag a segment to change its start time.
+
+Changing the water temperature or pour schedule triggers a segmented simulation 350 ms after the last valid edit. The plots, measurements and reading notes stay on screen under **上次結果** until the new result arrives. If an input is invalid, correct the highlighted field to resume automatic updates. Select **模擬分段注水** to run the displayed schedule immediately. **重置基準** restores the exact replay and measurement overlay.
+
+Move across either plot, touch a point or use the time slider with the arrow keys to inspect both plots at the nearest simulated time. The legends show input, cup volume, retained water, slurry temperature and server temperature. **實測點** toggles the measurement markers during replay. Expand **讀值說明** for the reading times and TDS denominators.
 
 The replay reads cup volume, TDS and extraction yield at the last valid volume observation (125 s) and cup temperature at 132 s. Calibration TDS uses measured cup volume. Simulated TDS estimates concentration from cumulative solute mass at the bed outlet divided by predicted cup volume after outflow lag.
 

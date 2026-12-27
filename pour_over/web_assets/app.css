@@ -1,91 +1,112 @@
 * { box-sizing: border-box }
 :root {
-  font: 16px/1.6 system-ui, sans-serif;
-  color: #39261c;
-  background: #f5f0e8;
-  --accent: #934823;
-  --rule: #e6dbc9;
+  --ink: #20302d;
+  --pine: #12584f;
+  --mint: #dcece5;
+  --gold: #b36b23;
+  --rule: #d7e0db;
+  --muted: #556963;
+  --left: 38px;
+  --right: 14px;
+  font: 15px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: #f8f9f7;
 }
+[hidden] { display: none !important }
 body, h1, h2, h3, p { margin: 0 }
-.wrap { width: min(1180px, 94%); margin: auto }
-header { background: #39251e; color: #fff9ed; padding: 22px 0 }
-header .wrap, .row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-h1 { font-size: 1.55rem; letter-spacing: .04em }
-header p { color: #e5ccb1; font-size: .95rem }
+.wrap { width: min(1200px, 94%); margin: auto }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+header { min-height: 78px; border-bottom: 1px solid var(--ink) }
+header p { margin-left: auto; margin-right: 15px; color: var(--muted) }
+h1 { color: var(--pine); font-size: 28px; letter-spacing: -.04em }
+h1 span { color: var(--ink); font-size: 18px; letter-spacing: .05em; margin-left: 4px }
+h2 { font-size: 16px }
+h3 { font-size: 14px }
 main {
   display: grid;
-  grid-template-columns: minmax(340px, 1fr) minmax(0, 2fr);
-  gap: 22px;
+  grid-template-columns: 278px minmax(0, 1fr);
+  gap: 30px;
   padding: 24px 0;
   align-items: start;
 }
-form, section {
-  padding: 22px;
-  background: #fffdf9;
-  border: 1px solid var(--rule);
-  border-radius: 16px;
-  box-shadow: 0 5px 18px #492b1710;
-}
-h2 { font-size: 1.2rem }
-h3 { font-size: 1rem }
-p, label, th, output { font-size: .88rem }
-p { color: #70594a; margin-top: 10px }
-fieldset { border: 0; margin: 20px 0 0; min-width: 0; padding: 0 }
-input, button { font: inherit; border-radius: 7px; color: inherit; font-size: .9rem }
-button {
-  cursor: pointer;
-  border: 1px solid var(--rule);
-  background: #f9f4ec;
-  padding: 7px 12px;
-  color: #82401e;
-  font-weight: 600;
-}
-button:hover { background: #f0e4d5 }
-button:disabled { opacity: .55; cursor: default }
-.primary { width: 100%; padding: 11px; margin-top: 16px; background: var(--accent); color: white }
-.primary:hover { background: #763819 }
-input[type=number] {
-  border: 1px solid #d7c8b7;
+form { padding-right: 24px; border-right: 1px solid var(--rule) }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
+button, input { font: inherit; color: inherit; margin: 0; accent-color: var(--pine) }
+button, input[type=number] {
+  border: 1px solid #b6c7bf;
   background: white;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 4px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  appearance: textfield;
+  border-radius: 3px;
+  min-height: 38px;
 }
+button { cursor: pointer; padding: 5px 12px; color: var(--pine); font-size: 14px; font-weight: 600 }
+button:enabled:hover { background: var(--mint) }
+button:disabled { opacity: .5; cursor: default }
+:focus-visible { outline: 3px solid #197b91; outline-offset: 2px }
+input[type=number] { padding: 4px; width: 100%; min-width: 0; text-align: center; appearance: textfield }
 input::-webkit-inner-spin-button { appearance: none }
-input:focus-visible, button:focus-visible { outline: 2px solid #ad5728; outline-offset: 2px }
-input[type=checkbox] { accent-color: var(--accent) }
-#temperature { width: 86px }
-table { width: 100%; margin: 18px 0 12px; table-layout: fixed; border-spacing: 4px 7px }
-th { font-weight: 500; color: #70584a; font-size: .81rem }
-th:first-child, th:last-child { width: 32px }
-td { text-align: center; font-size: .86rem }
-td button { font-size: 1.3rem; padding: 2px 8px; border: 0; background: transparent }
-.hint { font-size: .82rem }
-.limit { border-top: 1px solid var(--rule); padding-top: 14px; margin-top: 18px }
-#status { color: var(--accent); font-weight: 500 }
-#metrics {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 18px;
-  font-variant-numeric: tabular-nums;
+input[aria-invalid=true] { border-color: #973b21; background: #fff4ed }
+input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
+#temperature { width: 76px; font-size: 18px; font-weight: 600 }
+#slider { margin-top: 6px }
+#limits { margin: 0; border: 0; padding: 0 }
+.hint, details, #status, #notice { font-size: 13px; color: var(--muted) }
+.heading { border-top: 1px solid var(--rule); padding-top: 19px; margin: 20px 0 12px }
+#total, #rate { color: var(--pine); font-weight: 600; font-size: 14px }
+#pours, .fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px }
+#pours button { padding: 0; min-height: 44px; line-height: 1.35 }
+#pours button span { display: block; font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#pours button[aria-pressed=true], .primary { color: white; background: var(--pine); border-color: var(--pine) }
+#pours button.invalid { border-color: #973b21; text-decoration: underline wavy #c5512a }
+.selected { margin: 17px 0 9px; font-size: 14px }
+.fields { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.fields label { font-size: 13px; color: var(--muted) }
+.fields input { display: block; font-size: 16px; margin-top: 5px; color: var(--ink) }
+.actions { margin: 12px 0 }
+.actions button { flex: 1; padding: 4px }
+#remove { background: transparent; border-color: transparent }
+.primary { width: 100%; margin: 18px 0 10px; min-height: 44px }
+.primary:enabled:hover, #pours button[aria-pressed=true]:hover { background: #0b423b }
+#feedback { min-height: 64px }
+#status { color: var(--pine); font-weight: 600; margin-bottom: 5px }
+#status.error, #notice { color: #973b21 }
+section { background: white; padding: 16px 22px; border-top: 2px solid var(--pine) }
+#resultState { margin-right: auto; font-size: 13px; font-weight: 600; color: #884d14 }
+#overlay { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 14px }
+#points { width: 17px; height: 17px }
+#metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 16px 0 18px; min-height: calc(39px + clamp(28px, 3.08vw, 42px)) }
+.metric { color: var(--muted); font-size: 13px; padding-left: 15px; border-left: 1px solid var(--rule) }
+.metric:first-child { padding-left: 0; border-left: 0 }
+.metric strong { display: block; color: var(--ink); font-size: clamp(20px, 2.2vw, 30px); line-height: 1.4; font-weight: 550 }
+.metric small { font-size: 13px; color: var(--pine) }
+.timeline-title { border-top: 1px solid var(--rule); padding: 12px 0 8px }
+#timeline, #ticks { margin: 0 var(--right) 0 var(--left); position: relative }
+#timeline { height: 36px; background: #f2f5f2; border-block: 1px solid var(--rule) }
+#timeline button {
+  position: absolute;
+  top: 0;
+  min-height: 34px;
+  padding: 0;
+  background: #f3e2cb;
+  color: #784610;
+  border: 0;
+  border-block: 2px solid var(--gold);
+  border-radius: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
 }
-.metric { background: #f6f0e6; padding: 12px 10px; border-radius: 10px; font-size: .82rem }
-.metric strong { display: block; font-size: clamp(1.1rem, 1.7vw, 1.5rem); line-height: 1.5 }
-.metric small { color: #70594a; font-size: .76rem }
-#calibration { color: #7d401f; font-weight: 550 }
-article { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule) }
-canvas { display: block; width: 100%; height: 224px; margin-top: 8px }
-.legend { display: flex; gap: 14px; font-size: .8rem }
+#timeline button[aria-pressed=true] { background: var(--gold); color: white; z-index: 1 }
+#timeline button:active { cursor: grabbing }
+#timeline button:focus-visible { z-index: 2 }
+#ticks { height: 26px; font-size: 12px; color: var(--muted) }
+#ticks span { position: absolute; transform: translateX(-50%); top: 3px }
+#plots > .row { font-size: 14px; gap: 15px; margin: 5px 0 10px }
+#plots label { white-space: nowrap; min-width: 94px; color: var(--pine); font-weight: 600 }
+#cursor { flex: 1; min-width: 0 }
+article + article { margin-top: 12px }
+.legend { display: flex; gap: 18px; font-size: 13px; color: var(--muted) }
+.legend b { color: var(--ink); font-weight: 600; display: inline-block; min-width: 5ch; text-align: right }
 .legend span::before {
   content: "";
   display: inline-block;
@@ -94,25 +115,77 @@ canvas { display: block; width: 100%; height: 224px; margin-top: 8px }
   margin: 0 5px 3px 0;
   background: var(--line);
 }
-.inlet, .slurry { --line: #c46a29 }
-.outlet, .server { --line: #236e69 }
-.retention { --line: #785d8f }
-@media (max-width: 1010px) {
-  #metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-  .metric strong { font-size: 1.3rem }
-  form, section { padding: 16px }
+.inlet, .slurry { --line: var(--gold) }
+.outlet, .server { --line: var(--pine) }
+.retention { --line: #646387 }
+.plot { position: relative; margin-top: 4px; cursor: crosshair; touch-action: pan-y }
+canvas { display: block; width: 100%; height: clamp(160px, 21vh, 260px) }
+.guide {
+  position: absolute;
+  top: 10px;
+  bottom: 24px;
+  left: var(--left);
+  right: var(--right);
+  pointer-events: none;
 }
-@media (max-width: 810px) {
-  main { grid-template-columns: minmax(0, 1fr); padding: 14px 0; gap: 14px }
-  header { padding: 14px 0 }
-  header .wrap { gap: 2px; display: block }
-  canvas { height: 204px }
+.guide::before { content: ""; position: absolute; left: var(--cursor); height: 100%; border-left: 1px solid var(--ink) }
+details { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 12px }
+summary { cursor: pointer; color: var(--pine); font-weight: 600 }
+details p { margin-top: 8px }
+#notice:not(:empty) { margin: -8px 0 12px }
+@media (max-width: 1000px) {
+  main { gap: 16px; grid-template-columns: 245px minmax(0, 1fr) }
+  form { padding-right: 15px }
+  section { padding: 14px }
+  .metric { padding-left: 7px; font-size: 12px }
+  .metric small { font-size: 11px }
+  .legend { gap: 10px }
 }
-@media (max-width: 420px) {
-  form, section { padding: 12px }
-  .metric { padding: 8px 6px }
-  .metric strong { font-size: 1.1rem }
-  th:first-child, th:last-child { width: 26px }
-  th { font-size: .75rem }
-  .legend { gap: 8px }
+@media (max-width: 840px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 14px 0 }
+  form { border: none; padding: 0 }
+  header { min-height: 66px }
+  .water { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 15px; align-items: center }
+  .water .hint { display: none }
+  #slider { margin: 0 }
+  #pours button span { font-size: 12px }
+  #feedback { min-height: 44px }
+  .heading { margin: 8px 0; padding-top: 8px }
+  .selected { margin: 8px 0 5px }
+  .actions { margin: 8px 0 }
+  .primary { margin: 8px 0 }
+  #dragHint { display: none }
+  #timeline button { cursor: pointer }
+  .metric strong { font-size: 20px }
+  #metrics { margin: 10px 0; min-height: 64px }
+  #notice:not(:empty) { margin: 0 0 10px }
+  canvas { height: 185px }
+}
+@media (max-width: 580px) {
+  header { flex-wrap: wrap; gap: 0; padding: 10px 0 }
+  h1 { font-size: 23px }
+  h1 span { font-size: 16px }
+  header p { order: 1; flex-basis: 100%; margin: 0; font-size: 13px }
+  section { padding: 12px 8px }
+  #mode { font-size: 14px }
+  #resultState { font-size: 12px }
+  #overlay { font-size: 12px; gap: 4px }
+  #metrics { min-height: 74px }
+  .metric { padding-left: 4px; font-size: 11px }
+  .metric strong { font-size: 17px }
+  .metric small { font-size: 11px; display: block }
+  .metric small span { display: block }
+  article .row { display: block }
+  .legend { margin-top: 4px; justify-content: space-between; gap: 3px; font-size: 12px }
+  .legend span::before { width: 9px; margin-right: 3px }
+  #timeline button { font-size: 12px }
+  #ticks { font-size: 11px }
+  input[type=number], #pours button, .actions button { min-height: 44px }
+}
+@media (max-width: 360px) {
+  #pours button span { font-size: 11px }
+  #mode { font-size: 12px }
+  #resultState { font-size: 11px }
+  #metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
+  .metric:nth-child(4) { border: 0; padding: 0 }
 }

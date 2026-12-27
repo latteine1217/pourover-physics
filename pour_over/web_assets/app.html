@@ -9,61 +9,105 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <header>
-    <div class="wrap">
-      <h1>V60 單杯模擬</h1>
-      <p>淺焙 20 g · Kinu 29 · 4:12 影片案例</p>
-    </div>
+  <header class="wrap row">
+    <h1>V60 <span>單杯模擬</span></h1>
+    <p>淺焙 20 g · Kinu 29 · 4:12</p>
+    <button type="button" id="reset">重置基準</button>
   </header>
   <main class="wrap">
-    <form id="recipe">
-      <div class="row">
-        <h2>注水設定</h2>
-        <button type="button" id="reset">重置基準</button>
-      </div>
-      <p>基準重播逐秒注水。編輯器以分段等速近似，按下模擬後套用。</p>
+    <form id="recipe" novalidate>
       <fieldset id="inputs" disabled>
-        <label class="row">水溫 (°C)
-          <input id="temperature" type="number" min="60" max="100" step="any" required>
-        </label>
-        <table>
-          <thead><tr><th>段次</th><th>開始 (s)</th><th>持續 (s)</th><th>水量 (mL)</th><th></th></tr></thead>
-          <tbody id="pours"></tbody>
-        </table>
-        <div class="row">
-          <button type="button" id="add">＋ 增加一段</button>
+        <div class="water">
+          <div class="row">
+            <label for="temperature">水溫</label>
+            <div><input id="temperature" type="number" min="60" max="100" step="any" required> °C</div>
+          </div>
+          <input id="slider" aria-label="水溫 (°C)" type="range" min="60" max="100" step="0.5">
+          <div class="row hint"><span>60 °C</span><span>100 °C</span></div>
+        </div>
+        <div class="row heading">
+          <h2>注水段落 (mL)</h2>
           <output id="total"></output>
         </div>
-        <p class="hint">60–100 °C · 每段至少 1 秒 · 最多 10 段<br>
-          180 秒內完成 · 總量 ≤ 500 mL · 流率 ≤ 20 mL/s</p>
-        <button type="submit" class="primary">模擬分段注水</button>
+        <div id="pours" role="group" aria-label="選擇注水段落"></div>
+        <div class="row selected">
+          <strong id="selection"></strong>
+          <output id="rate"></output>
+        </div>
+        <div class="fields">
+          <label>開始 (s)<input id="start" type="number" min="0" max="180" step="any" required></label>
+          <label>持續 (s)<input id="duration" type="number" min="1" max="180" step="any" required></label>
+          <label>水量 (mL)<input id="amount" type="number" min="1" max="500" step="any" required></label>
+        </div>
+        <div class="row actions">
+          <button type="button" id="add">＋ 增加一段</button>
+          <button type="button" id="remove">刪除此段</button>
+        </div>
+        <details id="limits">
+          <summary>注水限制</summary>
+          <p>水溫 60–100 °C，最多 10 段，總量 ≤ 500 mL，流率 ≤ 20 mL/s。每段至少 1 秒，180 秒內注完。</p>
+        </details>
+        <button type="submit" id="simulate" class="primary">模擬分段注水</button>
       </fieldset>
-      <p role="status" id="status">載入影片基準中…</p>
-      <p class="limit">粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。</p>
+      <div id="feedback">
+        <p id="status" role="status">載入影片基準中…</p>
+        <p class="hint" id="switch">調整水溫或注水設定會自動切換至分段等速模擬。</p>
+      </div>
     </form>
     <section id="results" hidden>
       <div class="row">
         <h2 id="mode"></h2>
+        <span id="resultState"></span>
         <label id="overlay"><input type="checkbox" id="points" checked> 實測點</label>
       </div>
       <div id="metrics"></div>
-      <p id="readings"></p>
-      <p id="calibration"></p>
-      <article>
+      <p id="notice" role="status"></p>
+      <div class="row timeline-title">
+        <h3>注水時間軸 (s)</h3>
+        <span class="hint" id="dragHint">點選段落，拖曳調整開始時間</span>
+      </div>
+      <div id="timeline" role="group" aria-label="注水時間軸"></div>
+      <div id="ticks" aria-hidden="true"></div>
+      <div id="plots" hidden>
         <div class="row">
-          <h3>Volume (mL)</h3>
-          <div class="legend"><span class="inlet">Input</span><span class="outlet">Cup</span><span class="retention">Retained</span></div>
+          <label for="cursor">時間 <output id="time"></output></label>
+          <input type="range" min="0" max="180" step="1" id="cursor" value="0" aria-label="圖表時間 (s)">
         </div>
-        <canvas id="volume" aria-label="Volume over time"></canvas>
-      </article>
-      <article>
-        <div class="row">
-          <h3>Temperature (°C)</h3>
-          <div class="legend"><span class="slurry">Slurry</span><span class="server">Server</span></div>
-        </div>
-        <canvas id="thermal" aria-label="Temperature over time"></canvas>
-      </article>
-      <p class="hint" id="notes"></p>
+        <article>
+          <div class="row">
+            <h3>Volume (mL)</h3>
+            <div class="legend">
+              <span class="inlet">Input <b id="inlet"></b></span>
+              <span class="outlet">Cup <b id="outlet"></b></span>
+              <span class="retention">Retained <b id="retention"></b></span>
+            </div>
+          </div>
+          <div class="plot">
+            <canvas id="volume" aria-label="Volume over time"></canvas>
+            <div class="guide"></div>
+          </div>
+        </article>
+        <article>
+          <div class="row">
+            <h3>Temperature (°C)</h3>
+            <div class="legend">
+              <span class="slurry">Slurry <b id="slurry"></b></span>
+              <span class="server">Server <b id="server"></b></span>
+            </div>
+          </div>
+          <div class="plot">
+            <canvas id="thermal" aria-label="Temperature over time"></canvas>
+            <div class="guide"></div>
+          </div>
+        </article>
+        <details>
+          <summary>讀值說明</summary>
+          <p id="readings"></p>
+          <p id="calibration"></p>
+          <p id="notes"></p>
+          <p>粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。</p>
+        </details>
+      </div>
     </section>
   </main>
 </body>
