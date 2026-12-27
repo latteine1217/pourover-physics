@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>V60 單杯模擬</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>V60 單杯模擬</h1>
+      <p>淺焙 20 g · Kinu 29 · 4:12 影片案例</p>
+    </div>
+  </header>
+  <main class="wrap">
+    <form id="recipe">
+      <div class="row">
+        <h2>注水設定</h2>
+        <button type="button" id="reset">重置基準</button>
+      </div>
+      <p>基準重播逐秒注水。編輯器以分段等速近似，按下模擬後套用。</p>
+      <fieldset id="inputs" disabled>
+        <label class="row">水溫 (°C)
+          <input id="temperature" type="number" min="60" max="100" step="any" required>
+        </label>
+        <table>
+          <thead><tr><th>段次</th><th>開始 (s)</th><th>持續 (s)</th><th>水量 (mL)</th><th></th></tr></thead>
+          <tbody id="pours"></tbody>
+        </table>
+        <div class="row">
+          <button type="button" id="add">＋ 增加一段</button>
+          <output id="total"></output>
+        </div>
+        <p class="hint">60–100 °C · 每段至少 1 秒 · 最多 10 段<br>
+          180 秒內完成 · 總量 ≤ 500 mL · 流率 ≤ 20 mL/s</p>
+        <button type="submit" class="primary">模擬分段注水</button>
+      </fieldset>
+      <p role="status" id="status">載入影片基準中…</p>
+      <p class="limit">粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。</p>
+    </form>
+    <section id="results" hidden>
+      <div class="row">
+        <h2 id="mode"></h2>
+        <label id="overlay"><input type="checkbox" id="points" checked> 實測點</label>
+      </div>
+      <div id="metrics"></div>
+      <p id="readings"></p>
+      <p id="calibration"></p>
+      <article>
+        <div class="row">
+          <h3>Volume (mL)</h3>
+          <div class="legend"><span class="inlet">Input</span><span class="outlet">Cup</span><span class="retention">Retained</span></div>
+        </div>
+        <canvas id="volume" aria-label="Volume over time"></canvas>
+      </article>
+      <article>
+        <div class="row">
+          <h3>Temperature (°C)</h3>
+          <div class="legend"><span class="slurry">Slurry</span><span class="server">Server</span></div>
+        </div>
+        <canvas id="thermal" aria-label="Temperature over time"></canvas>
+      </article>
+      <p class="hint" id="notes"></p>
+    </section>
+  </main>
+</body>
+</html>

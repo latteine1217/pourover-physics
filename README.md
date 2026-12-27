@@ -66,6 +66,18 @@ Requires Python ≥ 3.13 and [uv](https://docs.astral.sh/uv/). Install dependenc
 uv sync
 ```
 
+### Local V60 simulator
+
+Run `uv run python -m pour_over.web` from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/). The Traditional Chinese interface runs locally. Press Ctrl+C in the terminal to stop the service.
+
+The default view replays the Kinu 29 4:12 video case with its preprocessed second-by-second input and saved calibration. The editor approximates the same pours with constant rates. Change the water temperature or pour schedule and select **模擬分段注水** to simulate a custom brew. **重置基準** restores the exact replay and measurement overlay.
+
+The replay reads cup volume, TDS and extraction yield at the last valid volume observation (125 s) and cup temperature at 132 s. Calibration TDS uses measured cup volume. Simulated TDS estimates concentration from cumulative solute mass at the bed outlet divided by predicted cup volume after outflow lag.
+
+Custom scenarios report values at 180 s. A valid cup requires more than 2 mL and peak cup outflow above 0.05 mL/s. Below either threshold the interface omits stop time, cup temperature and TDS. If drainage is still in progress, it omits TDS because some outlet solute has yet to reach the cup. The dose, equipment and particle-size distribution stay fixed. Use these scenarios to explore the model near the reference recipe. Accuracy for new recipes requires independent validation.
+
+### Python API
+
 Simulate 180 seconds with the built-in light-roast defaults:
 
 ```python
