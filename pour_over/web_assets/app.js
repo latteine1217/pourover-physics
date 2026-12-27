@@ -23,8 +23,11 @@ let revision = 0;
 let drag;
 // 粒徑分析狀態只存在本分頁記憶體中，避免跨分頁或伺服器共用狀態。
 let baselinePsd = null;
+let baselinePsdFailed = false;
 let previewPsd = null;
 let appliedPsd = null;
+let pendingPsdAction = null; // {type: "apply" | "revert", psd: object | null} | null
+let psdStatusFromPendingAction = false;
 let shownPsd = null;
 let psdShareMode = "volume";
 let psdSelectedBin = -1;
@@ -105,10 +108,39 @@ function report(message, error = true) {
   status.classList.toggle("error", error);
 }
 
-function reportPsd(message, error = false) {
+function reportPsd(message, error = false, {fromPendingAction = false} = {}) {
   const status = byId("psdStatus");
   status.textContent = message;
   status.classList.toggle("error", error);
+  psdStatusFromPendingAction = fromPendingAction;
+}
+
+function modelD32Of(psd) {
+  return psd?.model_d32_mm ?? psd?.d32_mm;
+}
+
+function modelDv50Of(psd) {
+  return psd?.model_dv50_mm ?? psd?.dv50_mm;
+}
+
+function isSamePsd(a, b) {
+  return Boolean(a && b && a.csvText === b.csvText && (a.minSurface ?? null) === (b.minSurface ?? null));
+}
+
+function formatSharePct(fraction) {
+  if (!Number.isFinite(fraction)) return "—";
+  if (fraction <= 0) return "0.00%";
+  if (fraction < 1e-6) return "<0.0001%";
+  const pct = fraction * 100;
+  return `${fraction < 1e-4 ? pct.toFixed(4) : pct.toFixed(2)}%`;
+}
+
+function formatDelta(cur, ref, digits) {
+  if (!(Number.isFinite(cur) && Number.isFinite(ref))) return "—";
+  const diff = cur - ref;
+  const clean = Math.abs(diff) < 0.5 * 10 ** -digits ? 0 : diff;
+  if (clean === 0) return (0).toFixed(digits);
+  return `${clean > 0 ? "+" : "-"}${Math.abs(clean).toFixed(digits)}`;
 }
 
 function cancelRequest() {
@@ -117,6 +149,20 @@ function cancelRequest() {
   timer = null;
   pending?.abort();
   pending = null;
+  const cancelledAction = pendingPsdAction;
+  if (cancelledAction) {
+    pendingPsdAction = null;
+    renderPsdView();
+    // 僅在 #psdStatus 仍顯示此中斷套用／退回的進行中提示時清理，避免覆蓋新樣本載入或解析訊息。
+    if (psdStatusFromPendingAction && !psdPending) {
+      const kept = appliedPsd ? `維持 ${appliedPsd.source}` : "維持基準粒徑";
+      if (cancelledAction.type === "apply" && cancelledAction.psd) {
+        reportPsd(`已取消套用 ${cancelledAction.psd.source}（${kept}）。`, false);
+      } else if (cancelledAction.type === "revert") {
+        reportPsd(`已取消退回基準粒徑（${kept}）。`, false);
+      }
+    }
+  }
 }
 
 function cancel() {
@@ -133,15 +179,28 @@ function cancelPsdRequest() {
 
 function invalidatePhotoDerivedPsd(reason = null) {
   photoSourceVersion++;
-  // 僅取消由照片觸發的未完成轉入與待套用預覽；保留獨立 CSV 與已明確套用至沖煮的樣本。
+  // 僅取消由照片觸發的未完成轉入、進行中未提交之照片粒徑套用與待套用預覽；
+  // 保留獨立 CSV 與先前已成功提交至沖煮的樣本。
   if (psdPendingFromPhoto) {
     cancelPsdRequest();
+  }
+  const cancelledPhotoApply = Boolean(
+    pendingPsdAction?.type === "apply" && pendingPsdAction.psd?.photoVersion != null,
+  );
+  if (cancelledPhotoApply) {
+    cancelRequest();
+    byId("resultState").textContent = appliedPsd
+      ? `上次結果 · 照片變更已取消套用（維持 ${appliedPsd.source}）`
+      : "上次結果 · 照片變更已取消套用";
+    report("照片資料已變更，已取消進行中的照片粒徑套用。", false);
   }
   if (previewPsd && previewPsd.photoVersion != null) {
     previewPsd = baselinePsd;
     psdSelectedBin = -1;
     renderPsdView();
     reportPsd(reason || "照片資料已變更，先前的照片粒徑預覽已失效，請重新「轉進粒徑分析」。", false);
+  } else if (cancelledPhotoApply) {
+    reportPsd(reason || "照片資料已變更，進行中的照片粒徑套用已取消，請重新「轉進粒徑分析」。", false);
   }
 }
 
@@ -300,8 +359,9 @@ function moveDrag(event) {
   const start = boundedStart(pours, drag.index, drag.start + seconds);
   if (start === pours[drag.index][0]) return;
   if (!drag.moved) {
-    // 拖曳期間只預覽段首，保留原本提示，避免取消時重送失敗的配方。
-    drag.resume = Boolean(timer || pending);
+    // 拖曳期間只預覽段首，保留原本提示，避免取消時重送失敗的配方或未完成的粒徑切換。
+    drag.cancelledPsd = Boolean(pendingPsdAction);
+    drag.resume = Boolean(timer || (pending && !pendingPsdAction));
     cancelRequest();
     drag.moved = true;
   }
@@ -313,18 +373,21 @@ function moveDrag(event) {
 
 function finishDrag(event) {
   if (event.pointerId !== drag?.id) return;
-  const {moved, index, start, resume} = drag;
+  const {moved, index, start, resume, cancelledPsd} = drag;
   drag = null;
   if (!moved) return;
   if (event.type !== "pointerup" || pours[index][0] === start) {
     pours[index][0] = start;
     select(index);
+    if (cancelledPsd) byId("resultState").textContent = "上次結果 · 已取消粒徑切換";
     if (!resume) return;
   }
   edited();
 }
 
 function reset(cancelMedia = false) {
+  const hadAppliedOrPending = Boolean(appliedPsd || pendingPsdAction);
+  const statusWasPendingAction = psdStatusFromPendingAction;
   cancel();
   if (cancelMedia) {
     cancelPsdRequest();
@@ -347,32 +410,38 @@ function reset(cancelMedia = false) {
   renderPsdView();
   if (previewPsd && !previewPsd.is_baseline) {
     reportPsd(`已重置為基準粒徑；目前檢視 ${previewPsd.source}（尚未套用至沖煮）。`, false);
+  } else if (hadAppliedOrPending && statusWasPendingAction) {
+    reportPsd("已重置為基準粒徑（Kinu 29 4:12）。", false);
   }
 }
 
-async function simulate(data) {
+async function simulate(data, {targetPsd = appliedPsd, action = null} = {}) {
   cancel();
   const id = revision;
   const request = new AbortController();
   pending = request;
   const options = {signal: request.signal};
-  const psdSnapshot = data ? appliedPsd : null;
+  const psdSnapshot = data ? targetPsd : null;
+  pendingPsdAction = data && action ? {type: action, psd: psdSnapshot} : null;
+  if (pendingPsdAction) renderPsdView();
   let endpoint = "/baseline";
   if (data) {
     options.method = "POST";
     options.headers = {"Content-Type": "application/json"};
     if (psdSnapshot) {
       endpoint = "/simulate-psd";
-      options.body = JSON.stringify({
+      const payload = {
         temperature: data.temperature,
         pours: data.pours,
         csv: psdSnapshot.csvText,
-      });
+      };
+      if (psdSnapshot.minSurface != null) payload.min_surface = psdSnapshot.minSurface;
+      options.body = JSON.stringify(payload);
       report(`正在以 ${psdSnapshot.source} 粒徑模擬分段注水…`, false);
     } else {
       endpoint = "/simulate";
       options.body = JSON.stringify(data);
-      report("正在模擬分段等速注水…", false);
+      report(action === "revert" ? "正在退回基準粒徑並模擬分段注水…" : "正在模擬分段等速注水…", false);
     }
   } else {
     report("載入影片基準中…", false);
@@ -381,11 +450,48 @@ async function simulate(data) {
     const response = await fetch(endpoint, options);
     const result = await response.json();
     if (id !== revision) return;
+    if (action === "apply" && psdSnapshot?.photoVersion != null && psdSnapshot.photoVersion !== photoSourceVersion) return;
     if (!response.ok) {
-      if (data) byId("resultState").textContent = "上次結果 · 模擬失敗";
+      pendingPsdAction = null;
+      if (data) {
+        const kept = appliedPsd
+          ? `維持 ${appliedPsd.source}`
+          : (action === "apply" && psdSnapshot ? `未套用 ${psdSnapshot.source}` : "");
+        byId("resultState").textContent = kept ? `上次結果 · 模擬失敗（${kept}）` : "上次結果 · 模擬失敗";
+        renderPsdView();
+        if (action === "apply" && psdSnapshot) {
+          reportPsd(
+            `套用 ${psdSnapshot.source} 失敗：${result.error || "模擬失敗"}（${appliedPsd ? `維持 ${appliedPsd.source}` : "維持基準粒徑"}）。`,
+            true,
+          );
+        } else if (action === "revert") {
+          reportPsd(
+            `退回基準粒徑失敗：${result.error || "模擬失敗"}（${appliedPsd ? `維持 ${appliedPsd.source}` : "維持基準粒徑"}）。`,
+            true,
+          );
+        }
+      }
       report(result.error);
     } else if (data) {
-      show(result, psdSnapshot);
+      const committedPsd = psdSnapshot
+        ? {
+            ...psdSnapshot,
+            ...(result.psd || {}),
+            source: psdSnapshot.source,
+            csvText: psdSnapshot.csvText,
+            minSurface: psdSnapshot.minSurface ?? null,
+            photoVersion: psdSnapshot.photoVersion ?? null,
+          }
+        : null;
+      appliedPsd = committedPsd;
+      pendingPsdAction = null;
+      show(result, committedPsd);
+      renderPsdView();
+      if (action === "apply" && committedPsd) {
+        reportPsd(`已套用 ${committedPsd.source} 至沖煮模擬。`, false);
+      } else if (action === "revert") {
+        reportPsd("已退回基準粒徑（Kinu 29 4:12）。", false);
+      }
     } else {
       baseline = result;
       byId("inputs").disabled = false;
@@ -393,7 +499,25 @@ async function simulate(data) {
     }
   } catch {
     if (id === revision) {
-      if (data) byId("resultState").textContent = "上次結果 · 連線失敗";
+      pendingPsdAction = null;
+      if (data) {
+        const kept = appliedPsd
+          ? `維持 ${appliedPsd.source}`
+          : (action === "apply" && psdSnapshot ? `未套用 ${psdSnapshot.source}` : "");
+        byId("resultState").textContent = kept ? `上次結果 · 連線失敗（${kept}）` : "上次結果 · 連線失敗";
+        renderPsdView();
+        if (action === "apply" && psdSnapshot) {
+          reportPsd(
+            `套用 ${psdSnapshot.source} 連線失敗（${appliedPsd ? `維持 ${appliedPsd.source}` : "維持基準粒徑"}）。`,
+            true,
+          );
+        } else if (action === "revert") {
+          reportPsd(
+            `退回基準粒徑連線失敗（${appliedPsd ? `維持 ${appliedPsd.source}` : "維持基準粒徑"}）。`,
+            true,
+          );
+        }
+      }
       report("連線失敗，請確認本機服務後重試。");
     }
   } finally {
@@ -429,7 +553,7 @@ function show(data, psdUsed = null) {
     metric.className = "metric";
     metric.textContent = `${title} (${unit})`;
     const value = document.createElement("strong");
-    value.textContent = data[key]?.toFixed(digits) ?? "—";
+    value.textContent = Number.isFinite(data[key]) ? data[key].toFixed(digits) : "—";
     metric.append(value);
     if (measured && key !== "ey") {
       const observed = document.createElement("small");
@@ -438,6 +562,15 @@ function show(data, psdUsed = null) {
       reading.textContent = measured[key].toFixed(digits);
       observed.append(reading);
       metric.append(observed);
+    } else if (shownPsd) {
+      const refVal = data.baseline_comparison?.[key];
+      const compare = document.createElement("small");
+      compare.className = "compare";
+      compare.textContent = `同配方基準 ${Number.isFinite(refVal) ? refVal.toFixed(digits) : "—"} `;
+      const delta = document.createElement("span");
+      delta.textContent = `Δ ${formatDelta(data[key], refVal, digits)}`;
+      compare.append(delta);
+      metric.append(compare);
     }
     return metric;
   });
@@ -454,9 +587,19 @@ function show(data, psdUsed = null) {
   byId("notice").textContent = notice;
   const disclosure = byId("psdDisclosure");
   disclosure.hidden = !shownPsd;
-  disclosure.textContent = shownPsd
-    ? `已套用自訂粒徑（${shownPsd.source}，d32 ${shownPsd.d32_mm.toFixed(3)} mm · Dv50 ${shownPsd.dv50_mm.toFixed(3)} mm）：固定 Kinu 29 基準校準之滲透率 k 與曲折度 tau_tort，僅依新粒徑更新分箱與堵塞先驗 k_beta；屬未校準探索情境。`
-    : "";
+  if (shownPsd) {
+    const modelD32 = modelD32Of(shownPsd);
+    const modelDv50 = modelDv50Of(shownPsd);
+    const outText = Number.isFinite(shownPsd.out_of_range_volume_fraction)
+      ? `，區間外排除體積 ${formatSharePct(shownPsd.out_of_range_volume_fraction)}`
+      : "";
+    disclosure.textContent =
+      `已套用自訂粒徑（${shownPsd.source}，模型採用 d32 ${modelD32.toFixed(3)} mm · Dv50 ${modelDv50.toFixed(3)} mm · 入箱 ${shownPsd.in_range_count.toLocaleString()} / ${shownPsd.particle_count.toLocaleString()} 顆${outText}）。`
+      + "固定 Kinu 29 滲透率與曲折度，重算 k_beta 與分箱會影響萃取，流速與停流時間對研磨粗細的反應受到限制，僅限未校準探索。"
+      + "切換時已由逐秒重播改為分段等速注水與 180 s 讀值，重播與分段模擬差異不可直接視為粒徑效果，請看各指標「同配方基準（相同水溫、注水與 180 s 讀值）」差值。";
+  } else {
+    disclosure.textContent = "";
+  }
   byId("readings").textContent = timing + (data.tds === null ? ""
     : `模擬 TDS 以出口累積溶質除以延遲後的模擬杯量 ${data.volume.toFixed(2)} mL 估算。`);
   byId("calibration").textContent = measured
@@ -464,9 +607,11 @@ function show(data, psdUsed = null) {
     : "有效杯量須大於 2 mL，峰值出流須高於 0.05 mL/s。";
   byId("notes").textContent = measured
     ? "時間帶以分段等速近似注水。虛線標示注水起點，圓點為有效量測，壺溫僅顯示通過篩選的讀值。曲線延伸至 180 秒。"
-    : "虛線標示注水起點。以液位趨穩判定停流。";
+    : (shownPsd
+      ? "虛線標示注水起點。以液位趨穩判定停流。同配方基準對照採相同水溫、分段等速注水與 180 s 讀值搭配基準粒徑計算。"
+      : "虛線標示注水起點。以液位趨穩判定停流。");
   byId("scopeNote").textContent = shownPsd
-    ? `粉量與器具固定；滲透率 k 與曲折度 tau_tort 固定為 Kinu 29 基準校準值，僅套用自訂粒徑（${shownPsd.source}）。屬未校準探索情境，跨配方預測尚待實驗驗證。`
+    ? `粉量與器具固定；固定 Kinu 29 滲透率與曲折度，依自訂粒徑（${shownPsd.source}）重算 k_beta 與分箱會影響萃取，流速與停流時間對研磨粗細的反應受到限制，僅限未校準探索，跨配方預測尚待實驗驗證。`
     : "粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。";
   draw();
   readTime(cursor.valueAsNumber);
@@ -562,10 +707,19 @@ function renderBrewPsdCard() {
   badge.textContent = appliedPsd ? "已套用" : "基準";
   badge.classList.toggle("custom", Boolean(appliedPsd));
   byId("revertBrewPsd").hidden = !appliedPsd;
-  if (!active) return;
+  if (!active) {
+    byId("brewPsdSource").textContent = "基準 · Kinu 29 4:12";
+    byId("brewPsdMeta").textContent = baselinePsdFailed
+      ? "基準粒徑分布尚未取得，沖煮仍使用 Kinu 29 基準粒徑。"
+      : "載入基準粒徑分布中…";
+    byId("brewPsdBars").replaceChildren();
+    return;
+  }
+  const modelD32 = modelD32Of(active);
+  const modelDv50 = modelDv50Of(active);
   byId("brewPsdSource").textContent = active.source;
   byId("brewPsdMeta").textContent =
-    `d32 ${active.d32_mm.toFixed(3)} mm · Dv50 ${active.dv50_mm.toFixed(3)} mm · ${active.particle_count.toLocaleString()} 顆`;
+    `模型採用 d32 ${modelD32.toFixed(3)} mm · Dv50 ${modelDv50.toFixed(3)} mm · 入箱 ${active.in_range_count.toLocaleString()} / ${active.particle_count.toLocaleString()} 顆`;
   const maxFrac = Math.max(...active.bins.map(b => b.volume_fraction), 0.01);
   const bars = active.bins.map(bin => {
     const bar = document.createElement("span");
@@ -587,16 +741,27 @@ function syncPsdApplyControls() {
   const useBaseBtn = byId("psdUseBaseline");
   const isCustomPreview = Boolean(previewPsd && !previewPsd.is_baseline && previewPsd.csvText);
   const readyForBrew = Boolean(baseline && pours.length > 0);
-  const isSameApplied = Boolean(appliedPsd && previewPsd && appliedPsd.csvText === previewPsd.csvText);
+  const isSameApplied = isSamePsd(appliedPsd, previewPsd);
   applyBtn.disabled = !(isCustomPreview && readyForBrew);
   applyBtn.textContent = isSameApplied ? "重新套用至沖煮" : "套用至沖煮";
   applyNote.textContent = isCustomPreview && !readyForBrew
     ? "等待影片基準載入完成後即可套用至沖煮。"
-    : "僅在按下「套用至沖煮」後，才會以目前粒徑搭配現有水溫與注水設定進行分段模擬。";
+    : "僅在按下「套用至沖煮」並完成模擬後生效；固定 Kinu 29 滲透率與曲折度，重算 k_beta 與分箱主要影響萃取，流速與停流時間對研磨粗細的反應受到限制，僅限探索。";
   revertBtn.hidden = !appliedPsd;
   useBaseBtn.hidden = !baselinePsd || !isCustomPreview;
-  stateTag.textContent = appliedPsd ? `已套用 · ${appliedPsd.source}` : "使用基準";
-  stateTag.classList.toggle("custom", Boolean(appliedPsd));
+  if (pendingPsdAction?.type === "apply" && pendingPsdAction.psd) {
+    stateTag.textContent = `套用中 · ${pendingPsdAction.psd.source}`;
+    stateTag.classList.toggle("custom", false);
+    stateTag.classList.toggle("pending", true);
+  } else if (pendingPsdAction?.type === "revert") {
+    stateTag.textContent = "退回基準中…";
+    stateTag.classList.toggle("custom", false);
+    stateTag.classList.toggle("pending", true);
+  } else {
+    stateTag.textContent = appliedPsd ? `已套用 · ${appliedPsd.source}` : "使用基準";
+    stateTag.classList.toggle("custom", Boolean(appliedPsd));
+    stateTag.classList.toggle("pending", false);
+  }
 }
 
 function selectPsdBin(index) {
@@ -631,21 +796,31 @@ function renderPsdView() {
     byId("psdMetrics").replaceChildren();
     byId("psdTableBody").replaceChildren();
     byId("psdPopulationNote").textContent = "";
+    byId("psdFloorNote").textContent = "";
+    byId("psdRangeSummary").textContent = "";
+    byId("psdRangeSummary").classList.toggle("warn", false);
     byId("psdBinReadout").textContent = "尚無有效粒徑預覽。";
     drawPsd();
     return;
   }
   const data = previewPsd;
   const outCount = data.below_range_count + data.above_range_count;
-  const appliedSuffix = appliedPsd && appliedPsd.csvText === data.csvText ? "（已套用至沖煮）" : (data.is_baseline ? "" : "（尚未套用至沖煮）");
+  const modelD32 = modelD32Of(data);
+  const modelDv50 = modelDv50Of(data);
+  const surfacePx = data.detection_floor_surface_px ?? 5;
+  const floorAssumed = data.detection_floor_assumed !== false;
+  const floorSub = floorAssumed
+    ? `面積等效 · 預設 ${+Number(surfacePx).toFixed(2)} px²`
+    : `面積等效 · 最小面積 ${+Number(surfacePx).toFixed(2)} px²`;
+  const appliedSuffix = isSamePsd(appliedPsd, data) ? "（已套用至沖煮）" : (data.is_baseline ? "" : "（尚未套用至沖煮）");
   byId("psdSourceLine").textContent = `${data.source}${appliedSuffix}`;
 
   const metricSpecs = [
-    ["總顆粒數", data.particle_count.toLocaleString(), `分箱內 ${data.in_range_count.toLocaleString()} · 區間外 ${outCount.toLocaleString()}`],
-    ["Sauter d32 (mm)", data.d32_mm.toFixed(3), `${Math.round(data.d32_mm * 1000)} μm`],
-    ["Dv50 (mm)", data.dv50_mm.toFixed(3), `${Math.round(data.dv50_mm * 1000)} μm`],
+    ["總顆粒數", data.particle_count.toLocaleString(), `入箱 ${data.in_range_count.toLocaleString()} · 區間外 ${outCount.toLocaleString()}`],
+    ["全樣本 d32 (mm)", data.d32_mm.toFixed(3), `模型採用 ${modelD32.toFixed(3)} mm`],
+    ["全樣本 Dv50 (mm)", data.dv50_mm.toFixed(3), `模型採用 ${modelDv50.toFixed(3)} mm`],
     ["比例尺 (px/mm)", data.pixel_scale_px_per_mm.toFixed(2), `${data.um_per_px.toFixed(1)} μm/px`],
-    ["偵測下限 (μm)", (data.detection_floor_mm * 1000).toFixed(1), `${data.detection_floor_mm.toFixed(4)} mm`],
+    ["偵測下限 (μm)", (data.detection_floor_mm * 1000).toFixed(2), floorSub],
   ];
   const metricNodes = metricSpecs.map(([label, main, sub]) => {
     const node = document.createElement("div");
@@ -712,8 +887,25 @@ function renderPsdView() {
 
   const loEdge = data.bin_edges_mm[0].toFixed(3);
   const hiEdge = data.bin_edges_mm[data.bin_edges_mm.length - 1].toFixed(2);
+  const belowVolText = formatSharePct(data.below_range_volume_fraction);
+  const aboveVolText = formatSharePct(data.above_range_volume_fraction);
+  const outVolText = formatSharePct(data.out_of_range_volume_fraction);
+  const rangeSummaryEl = byId("psdRangeSummary");
+  const clumpHint = data.above_range_count > 0
+    ? ` 含 ${data.above_range_count.toLocaleString()} 顆大於等於 ${hiEdge} mm（占全樣本估算體積 ${aboveVolText}，可能為黏連大團塊），模型將排除；若來自照片分析可回照片頁移除後重轉。`
+    : "";
+  rangeSummaryEl.textContent =
+    `模型採用範圍 ${loEdge}–${hiEdge} mm（入箱 ${data.in_range_count.toLocaleString()} / ${data.particle_count.toLocaleString()} 顆，模型 d32 ${modelD32.toFixed(3)} mm · Dv50 ${modelDv50.toFixed(3)} mm）；`
+    + `區間外排除估算體積共 ${outVolText}（低於 ${loEdge} mm 占 ${belowVolText}、${data.below_range_count.toLocaleString()} 顆；高於等於 ${hiEdge} mm 占 ${aboveVolText}、${data.above_range_count.toLocaleString()} 顆）。${clumpHint}`;
+  rangeSummaryEl.classList.toggle("warn", data.above_range_count > 0);
+
   byId("psdPopulationNote").textContent =
-    `母體差異：上方摘要指標（總顆粒數 ${data.particle_count.toLocaleString()} 顆、d32、Dv50）以全部偵測顆粒計算；模型分箱與分布占比僅以落入 ${loEdge}–${hiEdge} mm 區間內的 ${data.in_range_count.toLocaleString()} 顆正規化（低於 ${loEdge} mm 共 ${data.below_range_count.toLocaleString()} 顆，大於等於 ${hiEdge} mm 共 ${data.above_range_count.toLocaleString()} 顆）。`;
+    `母體差異：上方「全樣本 d32 / Dv50」（總顆粒數 ${data.particle_count.toLocaleString()} 顆）以全部偵測顆粒計算；`
+    + `模型分箱、分布占比與沖煮採用之 d32（${modelD32.toFixed(3)} mm）／Dv50（${modelDv50.toFixed(3)} mm）僅以落入 ${loEdge}–${hiEdge} mm 區間內的 ${data.in_range_count.toLocaleString()} 顆計算`
+    + `（區間外依等效球體估算排除體積共 ${outVolText}：低於 ${loEdge} mm 共 ${data.below_range_count.toLocaleString()} 顆占 ${belowVolText}，大於等於 ${hiEdge} mm 共 ${data.above_range_count.toLocaleString()} 顆占 ${aboveVolText}）。`;
+  byId("psdFloorNote").textContent = floorAssumed
+    ? `偵測下限估算：以面積等效直徑 2√(A/π)/px_per_mm 計算。此原始 CSV 未提供最小面積設定，沿用 A = ${+Number(surfacePx).toFixed(2)} px² 預設假設（不以樣本最小值代替），對應下限 ${(data.detection_floor_mm * 1000).toFixed(2)} μm。`
+    : `偵測下限估算：以面積等效直徑 2√(A/π)/px_per_mm 計算，延續照片進階設定最小面積 A = ${+Number(surfacePx).toFixed(2)} px²，對應下限 ${(data.detection_floor_mm * 1000).toFixed(2)} μm。`;
   renderPsdReadout();
   drawPsd();
 }
@@ -832,21 +1024,26 @@ async function loadBaselinePsd() {
     const response = await fetch("/psd");
     const result = await response.json();
     if (!response.ok) {
+      baselinePsdFailed = true;
+      renderBrewPsdCard();
       reportPsd(result.error || "無法載入基準粒徑資料。", true);
       return;
     }
     baselinePsd = result;
+    baselinePsdFailed = false;
     if (!previewPsd) {
       previewPsd = result;
       reportPsd("目前顯示 Kinu 29 4:12 基準粒徑。上傳原始顆粒 CSV 可檢視分布並決定是否套用。", false);
     }
     renderPsdView();
   } catch {
+    baselinePsdFailed = true;
+    renderBrewPsdCard();
     reportPsd("無法連線取得基準粒徑資料。", true);
   }
 }
 
-async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVersion = null) {
+async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVersion = null, minSurface = null) {
   if (expectedRevision !== null && expectedRevision !== psdRevision) return;
   if (photoVersion !== null && photoVersion !== photoSourceVersion) return;
   if (!csvText || !csvText.trim()) {
@@ -863,11 +1060,13 @@ async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVer
   psdPending = controller;
   psdPendingFromPhoto = photoVersion !== null;
   reportPsd(`正在分析 ${filename || "CSV"}…`, false);
+  const reqBody = {csv: csvText, filename: filename || "自訂 CSV"};
+  if (minSurface != null) reqBody.min_surface = minSurface;
   try {
     const response = await fetch("/psd", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({csv: csvText, filename: filename || "自訂 CSV"}),
+      body: JSON.stringify(reqBody),
       signal: controller.signal,
     });
     const result = await response.json();
@@ -876,7 +1075,7 @@ async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVer
       reportPsd(result.error || "CSV 驗證失敗，已保留目前合法結果。", true);
       return;
     }
-    previewPsd = {...result, csvText, photoVersion};
+    previewPsd = {...result, csvText, photoVersion, minSurface: minSurface ?? null};
     psdSelectedBin = -1;
     reportPsd(`已解析 ${result.source}（${result.particle_count.toLocaleString()} 顆）。按下「套用至沖煮」才會更新沖煮模擬。`, false);
     renderPsdView();
@@ -918,29 +1117,59 @@ async function handlePsdFile(file) {
 async function applyCurrentPsd() {
   if (!baseline || pours.length === 0) return;
   if (!previewPsd || previewPsd.is_baseline || !previewPsd.csvText) return;
-  appliedPsd = previewPsd;
-  renderPsdView();
-  reportPsd(`已套用 ${appliedPsd.source} 至沖煮模擬。`, false);
-  switchTab("brew");
-  if (prepare()) {
-    await simulate(recipe());
+  const candidate = previewPsd;
+  cancel();
+  const error = renderEditor();
+  if (error) {
+    byId("switch").hidden = true;
+    byId("resultState").textContent = appliedPsd
+      ? `上次結果 · 輸入錯誤（維持 ${appliedPsd.source}）`
+      : `上次結果 · 輸入錯誤（未套用 ${candidate.source}）`;
+    report(`${error.message} 尚未套用 ${candidate.source}。`, true);
+    reportPsd(`無法套用 ${candidate.source}：${error.message}`, true);
+    switchTab("brew");
+    renderPsdView();
+    return;
   }
+  byId("switch").hidden = true;
+  byId("simulate").textContent = "重新模擬";
+  byId("resultState").textContent = `上次結果 · 套用 ${candidate.source} 中`;
+  reportPsd(`正在套用 ${candidate.source} 至沖煮模擬…`, false, {fromPendingAction: true});
+  switchTab("brew");
+  await simulate(recipe(), {targetPsd: candidate, action: "apply"});
 }
 
 async function revertToBaselinePsd() {
-  appliedPsd = null;
-  renderPsdView();
-  reportPsd("已退回基準粒徑（Kinu 29 4:12）。", false);
-  if (activeTab !== "brew") switchTab("brew");
   if (baseline && isBaselineRecipe()) {
     cancel();
+    appliedPsd = null;
+    pendingPsdAction = null;
     points.checked = true;
     show(baseline, null);
+    renderPsdView();
+    reportPsd("已退回基準粒徑（Kinu 29 4:12）。", false);
+    if (activeTab !== "brew") switchTab("brew");
     return;
   }
-  if (prepare()) {
-    await simulate(recipe());
+  cancel();
+  const error = renderEditor();
+  if (error) {
+    byId("switch").hidden = true;
+    byId("resultState").textContent = appliedPsd
+      ? `上次結果 · 輸入錯誤（維持 ${appliedPsd.source}）`
+      : "上次結果 · 輸入錯誤";
+    report(`${error.message} 尚未退回基準粒徑。`, true);
+    reportPsd(`無法退回基準粒徑：${error.message}`, true);
+    if (activeTab !== "brew") switchTab("brew");
+    renderPsdView();
+    return;
   }
+  byId("switch").hidden = true;
+  byId("simulate").textContent = "重新模擬";
+  byId("resultState").textContent = "上次結果 · 退回基準粒徑中";
+  reportPsd("正在退回基準粒徑並重新模擬…", false, {fromPendingAction: true});
+  if (activeTab !== "brew") switchTab("brew");
+  await simulate(recipe(), {targetPsd: null, action: "revert"});
 }
 
 byId("tab-brew").onclick = () => switchTab("brew");
@@ -1196,7 +1425,40 @@ function setPhotoRoi(pointsList) {
   invalidatePhotoResults(photoRoi ? `已設定 ${photoRoi.length} 點 ROI 分析區域。` : "已清除 ROI，改為分析全圖。");
 }
 
+function validatePhotoParams() {
+  const specs = [
+    ["photoThreshold", 58.8, 0, 100, true, true, "閾值須介於 0–100%（不含端點）。"],
+    ["photoMinSurface", 5, 1, 10000, false, false, "最小面積須為 1–10000 px²。"],
+    ["photoMaxAxis", 100, 5, 500, false, false, "最大半徑須為 5–500 px。"],
+    ["photoMinRoundness", 0, 0, 1, false, false, "最小圓度須為 0–1。"],
+  ];
+  const parsed = {};
+  let firstError = null;
+  for (const [id, fallback, lo, hi, strictLo, strictHi, msg] of specs) {
+    const el = byId(id);
+    const val = el.value === undefined ? fallback : el.valueAsNumber;
+    const valid = Number.isFinite(val)
+      && (strictLo ? val > lo : val >= lo)
+      && (strictHi ? val < hi : val <= hi);
+    el.setAttribute("aria-invalid", !valid);
+    if (!valid && !firstError) firstError = msg;
+    parsed[id] = val;
+  }
+  if (firstError) return {error: firstError};
+  return {
+    params: {
+      threshold: parsed.photoThreshold,
+      min_surface: parsed.photoMinSurface,
+      max_cluster_axis: parsed.photoMaxAxis,
+      min_roundness: parsed.photoMinRoundness,
+      quick: Boolean(byId("photoQuick").checked),
+    },
+  };
+}
+
 function getPhotoAnalysisParams() {
+  const checked = validatePhotoParams();
+  if (checked.params) return checked.params;
   const num = (id, fallback) => {
     const v = byId(id).valueAsNumber;
     return Number.isFinite(v) ? v : fallback;
@@ -1483,13 +1745,18 @@ async function handlePhotoFile(file) {
 
 async function runPhotoThreshold() {
   if (!photoState) return;
+  const checked = validatePhotoParams();
+  if (checked.error) {
+    reportPhoto(checked.error, true);
+    return;
+  }
+  const params = checked.params;
   cancelPhotoRequest();
   const id = photoRevision;
   const controller = new AbortController();
   photoPending = controller;
   syncPhotoUi();
   reportPhoto("正在產生閾值預覽…", false);
-  const params = getPhotoAnalysisParams();
   try {
     const response = await fetch("/photo/threshold", {
       method: "POST",
@@ -1537,13 +1804,18 @@ async function runPhotoDetect() {
     reportPhoto("請先畫參考線輸入實際長度，或直接填入有效的 px/mm 比例尺。", true);
     return;
   }
+  const checked = validatePhotoParams();
+  if (checked.error) {
+    reportPhoto(checked.error, true);
+    return;
+  }
+  const params = checked.params;
   cancelPhotoRequest();
   const id = photoRevision;
   const controller = new AbortController();
   photoPending = controller;
   syncPhotoUi();
   reportPhoto("正在偵測顆粒（視顆粒數量可能需要數秒，期間不阻塞沖煮模擬）…", false);
-  const params = getPhotoAnalysisParams();
   try {
     const response = await fetch("/photo/detect", {
       method: "POST",
@@ -1563,7 +1835,7 @@ async function runPhotoDetect() {
       reportPhoto(result.error || "顆粒偵測失敗。", true);
       return;
     }
-    photoDetection = result;
+    photoDetection = {...result, min_surface_px: result.min_surface_px ?? params.min_surface};
     photoExcluded = new Set();
     invalidatePhotoDerivedPsd("已完成新的顆粒偵測，請重新「轉進粒徑分析」。");
     photoOutlinesImg = loadImageElement(`data:image/png;base64,${result.outlines_png_base64}`, drawPhotoCanvas);
@@ -1610,8 +1882,9 @@ async function sendPhotoToPsd() {
   if (!csv) return;
   const filename = photoCsvFilename();
   const versionAtSend = photoSourceVersion;
+  const minSurface = photoDetection?.min_surface_px ?? null;
   switchPsdMode("csv");
-  await uploadPsdCsv(csv, filename, null, versionAtSend);
+  await uploadPsdCsv(csv, filename, null, versionAtSend, minSurface);
 }
 
 byId("psdSubCsv").onclick = () => switchPsdMode("csv");

@@ -337,6 +337,39 @@ class WebPhotoTest(unittest.TestCase):
         self.assertTrue(self.request("/psd"))
         self.assertTrue(self.request("/simulate", json.dumps(CUSTOM)))
 
+    def test_photo_min_surface_propagates_to_psd_detection_floor_and_censored_bin(self):
+        # 100 px/mm 下使用 min_surface=100 px²：偵測回應須回傳 min_surface_px=100，
+        # 轉入 /psd 後下限 112.84 μm、B1 截斷；若將同份原格式 CSV 直接匯入（無 min_surface），則採 5 px² 預設（25.23 μm、B1 正常）。
+        img = _make_synthetic_image(width=240, height=200)
+        b64 = _encode_image(img, "PNG")
+        det = self.request(
+            "/photo/detect",
+            json.dumps({
+                "image_base64": b64,
+                "pixel_scale": 100.0,
+                "threshold": 58.8,
+                "params": {"min_surface": 100},
+            }),
+        )
+        self.assertAlmostEqual(det["min_surface_px"], 100.0, places=12)
+        # 匯出 CSV 須維持原 7 欄格式。
+        self.assertEqual(
+            det["csv"].splitlines()[0],
+            "ID,SURFACE,ROUNDNESS,SHORT_AXIS,LONG_AXIS,VOLUME,PIXEL_SCALE",
+        )
+        psd_from_photo = self.request(
+            "/psd",
+            json.dumps({"csv": det["csv"], "filename": "photo.csv", "min_surface": det["min_surface_px"]}),
+        )
+        self.assertFalse(psd_from_photo["detection_floor_assumed"])
+        self.assertAlmostEqual(psd_from_photo["detection_floor_mm"] * 1000.0, 112.8379167096, places=2)
+        self.assertTrue(psd_from_photo["bins"][0]["censored"])
+
+        psd_reimport = self.request("/psd", json.dumps({"csv": det["csv"], "filename": "reimport.csv"}))
+        self.assertTrue(psd_reimport["detection_floor_assumed"])
+        self.assertAlmostEqual(psd_reimport["detection_floor_mm"] * 1000.0, 25.2313252202, places=2)
+        self.assertFalse(psd_reimport["bins"][0]["censored"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -112,6 +112,14 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
   white-space: nowrap;
 }
 .tag.custom { background: #f3e2cb; color: #784610 }
+.tag.pending { background: #eef3f0; color: #6d3c0d }
+.psd-range-summary { margin-top: 6px }
+.psd-range-summary.warn {
+  color: #6d3c0d;
+  background: #fdf6ec;
+  border-left: 3px solid var(--gold);
+  padding: 6px 8px;
+}
 .psd-card {
   border-top: 1px solid var(--rule);
   margin-top: 14px;
@@ -163,6 +171,8 @@ section { background: white; padding: 16px 22px; border-top: 2px solid var(--pin
 .metric:first-child { padding-left: 0; border-left: 0 }
 .metric strong { display: block; color: var(--ink); font-size: clamp(20px, 2.2vw, 30px); line-height: 1.4; font-weight: 550 }
 .metric small { font-size: 13px; color: var(--pine) }
+.metric small.compare { display: block; color: var(--muted); line-height: 1.35 }
+.metric small.compare span { color: var(--pine); font-weight: 600; white-space: nowrap }
 .disclosure {
   font-size: 13px;
   color: #6d3c0d;

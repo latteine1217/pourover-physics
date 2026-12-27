@@ -151,7 +151,8 @@
             <h3>套用至沖煮</h3>
             <span id="psdApplyState" class="tag">使用基準</span>
           </div>
-          <p id="psdApplyNote" class="hint">僅在按下「套用至沖煮」後，才會以目前粒徑搭配現有水溫與注水設定進行分段模擬。</p>
+          <p id="psdRangeSummary" class="hint psd-range-summary"></p>
+          <p id="psdApplyNote" class="hint">僅在按下「套用至沖煮」並完成模擬後生效；固定 Kinu 29 滲透率與曲折度，重算 k_beta 與分箱主要影響萃取，流速與停流時間對研磨粗細的反應受到限制，僅限探索。</p>
           <button type="button" id="applyPsd" class="primary" disabled>套用至沖煮</button>
           <button type="button" id="revertPsd" class="ghost full" hidden>退回基準粒徑</button>
         </div>
@@ -282,6 +283,7 @@
         </div>
         <div class="psd-notes">
           <p id="psdPopulationNote"></p>
+          <p id="psdFloorNote" class="hint"></p>
           <p class="hint">模型分箱界線為 0.075–3.00 mm（共 9 桶不等寬區間）。長條圖以等寬類別條呈現各桶占比，避免寬區間以柱寬造成面積誤導；標示「偵測下限截斷」代表該桶下緣低於影像偵測下限，並非實際無細粉。</p>
         </div>
       </section>

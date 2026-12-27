@@ -175,26 +175,49 @@ def _custom(state, case, data):
 
 
 def _analyze_psd_request(data):
-    if not isinstance(data, dict) or "csv" not in data or not set(data.keys()) <= {"csv", "filename"}:
+    allowed = {"csv", "filename", "min_surface"}
+    if not isinstance(data, dict) or "csv" not in data or not set(data.keys()) <= allowed:
         raise ValueError("請提供原始顆粒 CSV 內容")
-    return analyze_psd_csv_text(data["csv"], filename=data.get("filename"))
+    return analyze_psd_csv_text(
+        data["csv"],
+        filename=data.get("filename"),
+        min_surface=data.get("min_surface"),
+    )
 
 
 def _custom_psd(state, case, data):
-    if not isinstance(data, dict) or data.keys() != {"temperature", "pours", "csv"}:
+    required = {"temperature", "pours", "csv"}
+    allowed = {"temperature", "pours", "csv", "min_surface"}
+    if not isinstance(data, dict) or not required <= set(data.keys()) <= allowed:
         raise ValueError("請提供水溫、注水段落與原始顆粒 CSV")
     protocol = _validate({"temperature": data["temperature"], "pours": data["pours"]})
     clean_csv = validate_psd_csv_text(data["csv"])
+    min_surface = data.get("min_surface")
     with tempfile.TemporaryDirectory(prefix="v60_sim_psd_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         raw_path = tmp_path / "PSD_export_data.csv"
         bins_path = tmp_path / "psd_bins.csv"
         raw_path.write_text(clean_csv, encoding="utf-8")
         params, psd_payload = build_params_from_psd_csv(
-            state.params, raw_path, bins_path, temperature_C=data["temperature"],
+            state.params, raw_path, bins_path,
+            temperature_C=data["temperature"],
+            min_surface=min_surface,
         )
         result = _simulate_custom_params(state, case, protocol, params)
-    return dict(result, psd=psd_payload)
+    # 同一水溫、注水與 180 s 讀值下以基準粒徑重算對照值，避免與逐秒重播差異混淆。
+    base_params = replace(state.params, T_brew=data["temperature"] + 273.15)
+    base_result = _simulate_custom_params(state, case, protocol, base_params)
+    baseline_comparison = {
+        "stop": base_result["stop"],
+        "volume": base_result["volume"],
+        "volume_time": base_result["volume_time"],
+        "temp_time": base_result["temp_time"],
+        "valid_cup": base_result["valid_cup"],
+        "cup_temp": base_result["cup_temp"],
+        "tds": base_result["tds"],
+        "ey": base_result["ey"],
+    }
+    return dict(result, psd=psd_payload, baseline_comparison=baseline_comparison)
 
 
 def _json(data):

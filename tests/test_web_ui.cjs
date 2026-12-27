@@ -1130,3 +1130,641 @@ test("覆核 #3：基準粒徑尚未載入時照片預覽失效必須清空數�
   assert.equal(get("psdPopulationNote").textContent, "");
   assert.equal(get("psdChart").texts.length, 0);
 });
+
+test("修復 #1–#4：模型採用值、排除體積占比、同配方基準比較與 min_surface 截斷顯示", async () => {
+  const app = script();
+  const get = app.document.getElementById;
+  const curve = {time: [0, 180]};
+  for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) curve[key] = [0, 10];
+  const baseSim = {
+    starts: [0], pours: [[0, 43, 7]], temperature: 92, curve,
+    valid_cup: true, volume: 249, volume_time: 125, temp_time: 132,
+    stop: 121.13, cup_temp: 74.61, tds: 11.64, ey: 14.5, calibrated_tds: 11.5,
+    measured: {volume: 250, stop: 120.9, cup_temp: 75.0, tds: 11.56, time: [0], inlet: [0]},
+  };
+  const clumpedPsd = samplePsd({
+    source: "clumps_4mm.csv",
+    is_baseline: false,
+    particle_count: 1961,
+    in_range_count: 1922,
+    below_range_count: 19,
+    above_range_count: 20,
+    d32_mm: 1.979794508246,
+    dv50_mm: 4.0,
+    model_d32_mm: 1.06916000512,
+    model_dv50_mm: 1.34814516983,
+    below_range_volume_fraction: 0.00000372,
+    above_range_volume_fraction: 0.62782609,
+    out_of_range_volume_fraction: 0.62782981,
+    detection_floor_surface_px: 5.0,
+    detection_floor_assumed: true,
+  });
+  const basePsd = samplePsd({
+    model_d32_mm: 1.06916000512,
+    model_dv50_mm: 1.34814516983,
+    below_range_volume_fraction: 0.00001,
+    above_range_volume_fraction: 0.0,
+    out_of_range_volume_fraction: 0.00001,
+    detection_floor_surface_px: 5.0,
+    detection_floor_assumed: true,
+  });
+  app.reference = baseSim;
+  app.basePsdRef = basePsd;
+  runInNewContext("baseline = reference; baselinePsd = basePsdRef; previewPsd = basePsdRef; reset(); renderPsdView()", app);
+
+  const calls = [];
+  app.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    calls.push({url, body});
+    if (url === "/psd") {
+      if (body.min_surface === 100) {
+        return {
+          ok: true,
+          json: async () => samplePsd({
+            source: "photo_100_PSD_export_data.csv",
+            is_baseline: false,
+            model_d32_mm: 0.92,
+            model_dv50_mm: 1.12,
+            below_range_volume_fraction: 0,
+            above_range_volume_fraction: 0,
+            out_of_range_volume_fraction: 0,
+            pixel_scale_px_per_mm: 100,
+            detection_floor_mm: 0.1128379167,
+            detection_floor_surface_px: 100,
+            detection_floor_assumed: false,
+            bins: samplePsd().bins.map((b, i) => (i === 0 ? {...b, censored: true} : b)),
+          }),
+        };
+      }
+      return {ok: true, json: async () => clumpedPsd};
+    }
+    if (url === "/simulate-psd") {
+      return {
+        ok: true,
+        json: async () => ({
+          starts: [0], curve, valid_cup: true, volume: 252.0, volume_time: 180, temp_time: 180,
+          stop: 128.33, cup_temp: 73.67, tds: 11.62, ey: 14.64,
+          psd: clumpedPsd,
+          baseline_comparison: {
+            stop: 128.33, volume: 252.0, volume_time: 180, temp_time: 180,
+            valid_cup: true, cup_temp: 73.67, tds: 11.62, ey: 14.64,
+          },
+        }),
+      };
+    }
+    if (url === "/photo/detect") {
+      return {
+        ok: true,
+        json: async () => ({
+          width: 200, height: 200, pixel_scale: 100, min_surface_px: 100,
+          background_median: 200, thresholded_pixels: 400, particle_count: 2, surface_sum_px2: 400,
+          outlines_png_base64: "OUT",
+          clusters: [
+            {id: 0, x: 40, y: 40, bbox: [30, 30, 50, 50], surface: 200, roundness: 1, short_axis: 8, long_axis: 8, volume: 1600},
+            {id: 1, x: 100, y: 100, bbox: [80, 80, 120, 120], surface: 200, roundness: 1, short_axis: 8, long_axis: 8, volume: 1600},
+          ],
+          csv: "ID,SURFACE,ROUNDNESS,SHORT_AXIS,LONG_AXIS,VOLUME,PIXEL_SCALE\n0,200,1,8,8,1600,100\n",
+        }),
+      };
+    }
+    return {ok: true, json: async () => ({})};
+  };
+
+  // 1) 粒徑頁維持全樣本 d32/Dv50 並標示模型採用值，套用前顯示排除體積比例與團塊提示。
+  await app.uploadPsdCsv("CLUMP_CSV", "clumps_4mm.csv");
+  assert.match(get("psdMetrics").children[1].textContent, /全樣本/);
+  assert.equal(get("psdMetrics").children[1].children[0].textContent, "1.980");
+  assert.match(get("psdMetrics").children[1].children[1].textContent, /1\.069/);
+  assert.equal(get("psdMetrics").children[2].children[0].textContent, "4.000");
+  assert.match(get("psdMetrics").children[2].children[1].textContent, /1\.348/);
+  assert.match(get("psdRangeSummary").textContent, /62\.78%/);
+  assert.match(get("psdRangeSummary").textContent, /0\.075–3\.00 mm/);
+  assert.match(get("psdFloorNote").textContent, /5 px²/);
+
+  // 2) 套用後沖煮來源卡與揭露使用模型值並顯示入箱數；同配方比較並列差值且明示重播差異與流速限制。
+  await app.applyCurrentPsd();
+  assert.match(get("brewPsdMeta").textContent, /1\.069/);
+  assert.match(get("brewPsdMeta").textContent, /1\.348/);
+  assert.match(get("brewPsdMeta").textContent, /1,922/);
+  assert.doesNotMatch(get("brewPsdMeta").textContent, /1\.980/);
+  assert.match(get("psdDisclosure").textContent, /1\.069/);
+  assert.match(get("psdDisclosure").textContent, /1,922/);
+  assert.match(get("psdDisclosure").textContent, /分段等速/);
+  assert.match(get("psdDisclosure").textContent, /180 s/);
+  assert.match(get("psdDisclosure").textContent, /反應受到限制/);
+  assert.doesNotMatch(get("psdDisclosure").textContent, /完全無影響/);
+  // 同配方基準比較（原 Kinu 29 條件下 Δ 為 0）。
+  assert.match(get("metrics").children[0].children[1].textContent, /128\.3/);
+  assert.match(get("metrics").children[0].children[1].children[0].textContent, /0\.0/);
+
+  // 缺值不得造數字（stop / tds 為 null 或缺少 baseline_comparison 時皆應顯示 —）。
+  app.show({
+    starts: [0], curve, valid_cup: true, volume: 210, volume_time: 180, temp_time: 180,
+    stop: null, cup_temp: 74, tds: null, ey: 12.1,
+    baseline_comparison: {
+      stop: 128.3, volume: 252, volume_time: 180, temp_time: 180,
+      valid_cup: true, cup_temp: 73.7, tds: 11.62, ey: 14.64,
+    },
+  }, clumpedPsd);
+  assert.equal(get("metrics").children[0].children[0].textContent, "—");
+  assert.match(get("metrics").children[0].children[1].children[0].textContent, /—/);
+  assert.equal(get("metrics").children[3].children[0].textContent, "—");
+  assert.match(get("metrics").children[3].children[1].children[0].textContent, /—/);
+  app.show({
+    starts: [0], curve, valid_cup: true, volume: 210, volume_time: 180, temp_time: 180,
+    stop: 128.3, cup_temp: 74, tds: 11.6, ey: 14.6,
+  }, clumpedPsd);
+  assert.match(get("metrics").children[0].children[1].textContent, /—/);
+  assert.match(get("metrics").children[0].children[1].children[0].textContent, /—/);
+
+  // 3) 照片 min_surface=100、100 px/mm 延續至 /psd 與 /simulate-psd；空值與非法 min_surface 皆被攔截。
+  app.setLoadedPhoto({base64: "IMG", name: "photo_100.png", width: 200, height: 200});
+  get("photoPixelScale").value = "100";
+  get("photoPixelScale").oninput();
+  for (const badVal of ["", "0", "10001"]) {
+    get("photoMinSurface").value = badVal;
+    const countBeforeBad = calls.length;
+    await app.runPhotoDetect();
+    assert.equal(calls.length, countBeforeBad, `非法 min_surface (${badVal}) 不應送出請求`);
+    assert.equal(get("photoMinSurface")["aria-invalid"], true);
+    assert.match(get("photoStatus").textContent, /最小面積/);
+  }
+
+  get("photoMinSurface").value = "100";
+  await app.runPhotoDetect();
+  await app.sendPhotoToPsd();
+  const psdPhotoCall = calls.filter(c => c.url === "/psd").at(-1);
+  assert.equal(psdPhotoCall.body.min_surface, 100);
+  assert.equal(get("psdMetrics").children[4].children[0].textContent, "112.84");
+  assert.match(get("psdFloorNote").textContent, /100 px²/);
+  assert.match(get("psdTableBody").children[0].children[4].textContent, /偵測下限截斷/);
+  await app.applyCurrentPsd();
+  const simPhotoCall = calls.filter(c => c.url === "/simulate-psd").at(-1);
+  assert.equal(simPhotoCall.body.min_surface, 100);
+});
+
+test("修復 #5：102°C 或網路失敗不可標示已套用、A→B 失敗維持 A、退回失敗與快速切換不混用狀態", async () => {
+  const app = script();
+  const get = app.document.getElementById;
+  const curve = {time: [0, 180]};
+  for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) curve[key] = [0, 10];
+  const baseSim = {
+    starts: [0], pours: [[0, 43, 7]], temperature: 92, curve,
+    valid_cup: true, volume: 249, volume_time: 125, temp_time: 132,
+    stop: 121.1, cup_temp: 74.6, tds: 11.6, ey: 14.5, calibrated_tds: 11.5,
+    measured: {volume: 250, stop: 120.9, cup_temp: 75.0, tds: 11.56, time: [0], inlet: [0]},
+  };
+  const psdA = samplePsd({source: "sampleA.csv", is_baseline: false, model_d32_mm: 0.91, model_dv50_mm: 1.13});
+  const psdB = samplePsd({source: "sampleB.csv", is_baseline: false, model_d32_mm: 0.78, model_dv50_mm: 0.98});
+  const simResA = {
+    starts: [0], curve, valid_cup: true, volume: 252, volume_time: 180, temp_time: 180,
+    stop: 128.5, cup_temp: 73.7, tds: 13.5, ey: 16.2, psd: psdA,
+    baseline_comparison: {stop: 128.3, volume: 252, volume_time: 180, temp_time: 180, valid_cup: true, cup_temp: 73.7, tds: 11.6, ey: 14.6},
+  };
+  const simResBase90 = {
+    starts: [0], curve, valid_cup: true, volume: 251, volume_time: 180, temp_time: 180,
+    stop: 129.0, cup_temp: 72.1, tds: 11.2, ey: 14.1,
+  };
+  app.reference = baseSim;
+  app.basePsdRef = samplePsd({model_d32_mm: 1.069, model_dv50_mm: 1.348});
+  runInNewContext("baseline = reference; baselinePsd = basePsdRef; previewPsd = basePsdRef; reset(); renderPsdView()", app);
+
+  const calls = [];
+  let mode = "ok";
+  app.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    calls.push({url, body});
+    if (url === "/psd") {
+      return {ok: true, json: async () => (body.filename === "sampleA.csv" ? psdA : psdB)};
+    }
+    if (mode === "network_error") throw new Error("offline");
+    if (mode === "server_error") return {ok: false, json: async () => ({error: "模擬忙碌中"})};
+    if (url === "/simulate-psd") return {ok: true, json: async () => simResA};
+    return {ok: true, json: async () => simResBase90};
+  };
+
+  // Case 1：102°C 無效水溫按套用 A -> 不可顯示已套用、不發請求、修正為 90°C 後應走基準 /simulate（不可偷套 A）。
+  await app.uploadPsdCsv("CSV_A", "sampleA.csv");
+  get("temperature").value = "102";
+  get("slider").value = "102";
+  const beforeInvalid = calls.length;
+  await app.applyCurrentPsd();
+  assert.equal(calls.length, beforeInvalid);
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.match(get("brewPsdSource").textContent, /Kinu 29/);
+  assert.equal(get("revertBrewPsd").hidden, true);
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  assert.match(get("psdSourceLine").textContent, /sampleA\.csv（尚未套用至沖煮）/);
+  assert.equal(get("psdDisclosure").hidden, true);
+  assert.equal(get("overlay").hidden, false);
+  assert.match(get("resultState").textContent, /輸入錯誤/);
+
+  // 修正水溫回 90°C 並模擬 -> 必須打 /simulate，而非 /simulate-psd。
+  get("temperature").value = "90";
+  get("slider").value = "90";
+  await app.simulate(app.recipe());
+  assert.equal(calls.at(-1).url, "/simulate");
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+
+  // Case 2：網路失敗按套用 A -> 不可顯示已套用，後續編輯仍走 /simulate。
+  mode = "network_error";
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  assert.equal(get("psdDisclosure").hidden, true);
+  assert.match(get("resultState").textContent, /連線失敗/);
+  assert.equal(get("metrics").children[3].children[0].textContent, "11.20");
+  mode = "ok";
+  get("temperature").value = "89";
+  await app.simulate(app.recipe());
+  assert.equal(calls.at(-1).url, "/simulate");
+
+  // Case 3：先成功套用 A，再預覽 B 並在套用 B 時失敗（伺服器錯誤與 102°C）-> 維持 A，後續編輯維持打 CSV_A。
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdBadge").textContent, "已套用");
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("metrics").children[3].children[0].textContent, "13.50");
+
+  await app.uploadPsdCsv("CSV_B", "sampleB.csv");
+  mode = "server_error";
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdBadge").textContent, "已套用");
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("psdApplyState").textContent, "已套用 · sampleA.csv");
+  assert.match(get("psdDisclosure").textContent, /sampleA\.csv/);
+  assert.equal(get("metrics").children[3].children[0].textContent, "13.50");
+  assert.match(get("resultState").textContent, /模擬失敗.*維持 sampleA\.csv/);
+
+  // 102°C 時再按套用 B -> 仍維持 A。
+  get("temperature").value = "102";
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("psdApplyState").textContent, "已套用 · sampleA.csv");
+
+  // 102°C 時按退回基準粒徑 -> 失敗，仍維持 A，不可清空為基準。
+  await app.revertToBaselinePsd();
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("revertBrewPsd").hidden, false);
+
+  // 改回合法 91°C 後模擬：仍必須維持已套用之 sampleA.csv（不可偷偷變 B 或基準）。
+  mode = "ok";
+  get("temperature").value = "91";
+  await app.simulate(app.recipe());
+  assert.equal(calls.at(-1).url, "/simulate-psd");
+  assert.equal(calls.at(-1).body.csv, "CSV_A");
+
+  // Case 4：自訂配方 91°C 下按退回基準粒徑若網路失敗 -> 維持 sampleA.csv。
+  mode = "network_error";
+  await app.revertToBaselinePsd();
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("psdApplyState").textContent, "已套用 · sampleA.csv");
+  assert.match(get("resultState").textContent, /連線失敗.*維持 sampleA\.csv/);
+
+  // Case 5：快速切換（套用 B 進行中改編輯配方或重置，晚到舊回應不可覆寫狀態）。
+  const deferred = [];
+  app.fetch = (url, opts) => new Promise(resolve => deferred.push({url, body: JSON.parse(opts.body), resolve}));
+  const applyBReq = app.applyCurrentPsd();
+  assert.match(get("psdApplyState").textContent, /套用中 · sampleB\.csv/);
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv", "請求尚未成功前來源卡不可先切換為 B");
+  // 在 B 回應前按重置基準，隨後舊 B 回應到達，必須完全忽略。
+  get("reset").onclick();
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  deferred.shift().resolve({
+    ok: true,
+    json: async () => ({...simResA, tds: 99.9, psd: psdB}),
+  });
+  await applyBReq;
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  assert.equal(get("psdDisclosure").hidden, true);
+  assert.equal(get("metrics").children[3].children[0].textContent, "11.60");
+
+  // Case 6：套用 A 後，套用 B 進行中改編輯水溫或拖曳中斷 -> 取消 B、維持 A、晚到 B 回應忽略，且新配方同步更新同配方比較。
+  app.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/psd") return {ok: true, json: async () => (body.filename === "sampleA.csv" ? psdA : psdB)};
+    return {ok: true, json: async () => simResA};
+  };
+  await app.uploadPsdCsv("CSV_A", "sampleA.csv");
+  await app.applyCurrentPsd();
+  await app.uploadPsdCsv("CSV_B", "sampleB.csv");
+
+  const raceQueue = [];
+  app.fetch = (url, opts) => new Promise(resolve => raceQueue.push({url, body: JSON.parse(opts.body), resolve}));
+  const pendingB = app.applyCurrentPsd();
+  assert.match(get("psdApplyState").textContent, /套用中 · sampleB\.csv/);
+
+  // 拖曳開始並取消：應取消套用 B 且維持 A，不可卡在套用中。
+  const track = get("timeline");
+  const bar = track.children[0];
+  const ptr = {button: 0, isPrimary: true, pointerId: 7, pointerType: "mouse", currentTarget: bar};
+  bar.onpointerdown({...ptr, clientX: 100});
+  track.onpointermove({...ptr, clientX: 220});
+  track.onpointercancel({...ptr, type: "pointercancel"});
+  assert.equal(get("psdApplyState").textContent, "已套用 · sampleA.csv");
+  assert.match(get("resultState").textContent, /已取消粒徑切換/);
+
+  // 後續編輯水溫 88°C 並成功回應 -> 應以 CSV_A 計算並同步更新同配方比較。
+  get("temperature").value = "88";
+  const edit88 = app.simulate(app.recipe());
+  assert.equal(raceQueue.at(-1).url, "/simulate-psd");
+  assert.equal(raceQueue.at(-1).body.csv, "CSV_A");
+  assert.equal(raceQueue.at(-1).body.temperature, 88);
+  raceQueue[1].resolve({
+    ok: true,
+    json: async () => ({
+      ...simResA, tds: 12.8,
+      baseline_comparison: {stop: 130.1, volume: 251, volume_time: 180, temp_time: 180, valid_cup: true, cup_temp: 71.2, tds: 10.9, ey: 13.8},
+    }),
+  });
+  await edit88;
+  // 晚到的 B 回應必須被忽略。
+  raceQueue[0].resolve({ok: true, json: async () => ({...simResA, tds: 88.8, psd: psdB})});
+  await pendingB;
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("metrics").children[3].children[0].textContent, "12.80");
+  assert.match(get("metrics").children[3].children[1].textContent, /10\.90/);
+  assert.match(get("metrics").children[3].children[1].children[0].textContent, /\+1\.90/);
+
+  // Case 7：自訂配方 88°C 下退回基準粒徑成功 -> 同步切回基準且移除同配方基準比較副標。
+  app.fetch = async (url, opts) => {
+    assert.equal(url, "/simulate");
+    assert.equal(JSON.parse(opts.body).temperature, 88);
+    return {ok: true, json: async () => simResBase90};
+  };
+  await app.revertToBaselinePsd();
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  assert.equal(get("psdDisclosure").hidden, true);
+  assert.equal(get("metrics").children[3].children.length, 1);
+});
+
+test("回歸：cancelRequest 清除殘留套用／退回提示、拖曳中斷、不覆蓋新樣本提示與照片變更作廢待決套用", async () => {
+  const app = script();
+  const get = app.document.getElementById;
+  const curve = {time: [0, 180]};
+  for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) curve[key] = [0, 10];
+  const baseSim = {
+    starts: [0], pours: [[0, 43, 7]], temperature: 92, curve,
+    valid_cup: true, volume: 249, volume_time: 125, temp_time: 132,
+    stop: 121.1, cup_temp: 74.6, tds: 11.6, ey: 14.5, calibrated_tds: 11.5,
+    measured: {volume: 250, stop: 120.9, cup_temp: 75.0, tds: 11.56, time: [0], inlet: [0]},
+  };
+  const psdK28 = samplePsd({source: "PSD_export_data.csv", is_baseline: false, model_d32_mm: 0.91, model_dv50_mm: 1.13});
+  const psdOther = samplePsd({source: "other.csv", is_baseline: false, model_d32_mm: 0.80, model_dv50_mm: 1.01});
+  const simCustomBase91 = {
+    starts: [0], curve, valid_cup: true, volume: 251, volume_time: 180, temp_time: 180,
+    stop: 128.8, cup_temp: 73.1, tds: 11.5, ey: 14.4,
+  };
+  const simCustomPsd = {
+    starts: [0], curve, valid_cup: true, volume: 252, volume_time: 180, temp_time: 180,
+    stop: 128.5, cup_temp: 73.6, tds: 13.6, ey: 16.5, psd: psdK28,
+    baseline_comparison: {stop: 128.3, volume: 252, volume_time: 180, temp_time: 180, valid_cup: true, cup_temp: 73.7, tds: 11.6, ey: 14.6},
+  };
+  app.reference = baseSim;
+  app.basePsdRef = samplePsd({model_d32_mm: 1.069, model_dv50_mm: 1.348});
+  runInNewContext("baseline = reference; baselinePsd = basePsdRef; previewPsd = basePsdRef; reset(); renderPsdView()", app);
+
+  // 1) 瀏覽器重現情境：預覽 Kinu28 -> 按套用（延遲 /simulate-psd）-> 立即改水溫為 91 -> 新配方以基準粒徑完成模擬。
+  const timers = [];
+  app.setTimeout = fn => { timers.push(fn); return timers.length; };
+  app.clearTimeout = () => {};
+  const deferred = [];
+  app.fetch = (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/psd") return Promise.resolve({ok: true, json: async () => psdK28});
+    return new Promise(resolve => deferred.push({url, body, resolve}));
+  };
+  await app.uploadPsdCsv("CSV_K28", "PSD_export_data.csv");
+  const delayedApply = app.applyCurrentPsd();
+  assert.match(get("psdStatus").textContent, /正在套用 PSD_export_data\.csv/);
+
+  // 立即改水溫為 91，應立即取消套用並清理 #psdStatus。
+  get("temperature").value = "91";
+  get("temperature").oninput();
+  assert.doesNotMatch(get("psdStatus").textContent, /正在套用/);
+  assert.match(get("psdStatus").textContent, /已取消套用 PSD_export_data\.csv（維持基準粒徑）/);
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+
+  // 觸發 91°C debounce 模擬並完成（必須走 /simulate 基準粒徑），隨後晚到 /simulate-psd 回應被忽略。
+  const sim91Promise = timers.pop()();
+  assert.equal(deferred.at(-1).url, "/simulate");
+  assert.equal(deferred.at(-1).body.temperature, 91);
+  deferred[1].resolve({ok: true, json: async () => simCustomBase91});
+  await sim91Promise;
+  deferred[0].resolve({ok: true, json: async () => simCustomPsd});
+  await delayedApply;
+  assert.doesNotMatch(get("psdStatus").textContent, /正在套用/);
+  assert.match(get("psdSourceLine").textContent, /PSD_export_data\.csv（尚未套用至沖煮）/);
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdDisclosure").hidden, true);
+
+  // 2) 退回中以改水溫或拖曳中斷，須清理「正在退回基準粒徑」殘留狀態文字。
+  deferred.length = 0;
+  app.fetch = (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/simulate-psd") return Promise.resolve({ok: true, json: async () => simCustomPsd});
+    return new Promise(resolve => deferred.push({url, body, resolve}));
+  };
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdSource").textContent, "PSD_export_data.csv");
+
+  // 88°C 下啟動退回基準，再以拖曳中斷 -> 應清掉「正在退回」並顯示維持原樣本。
+  const revertDrag = app.revertToBaselinePsd();
+  assert.match(get("psdStatus").textContent, /正在退回基準粒徑/);
+  const track = get("timeline");
+  const bar = track.children[0];
+  const ptr = {button: 0, isPrimary: true, pointerId: 9, pointerType: "mouse", currentTarget: bar};
+  bar.onpointerdown({...ptr, clientX: 100});
+  track.onpointermove({...ptr, clientX: 220});
+  assert.doesNotMatch(get("psdStatus").textContent, /正在退回/);
+  assert.match(get("psdStatus").textContent, /已取消退回基準粒徑（維持 PSD_export_data\.csv）/);
+  track.onpointercancel({...ptr, type: "pointercancel"});
+  deferred.shift().resolve({ok: true, json: async () => simCustomBase91});
+  await revertDrag;
+  assert.equal(get("brewPsdSource").textContent, "PSD_export_data.csv");
+
+  // 3) 套用 A 進行中已開始載入不同樣本 B 時，cancelRequest 不可覆蓋新樣本 B 的提示。
+  deferred.length = 0;
+  const pendingPsdLoad = [];
+  app.fetch = (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/psd") return new Promise(resolve => pendingPsdLoad.push({body, resolve}));
+    return new Promise(resolve => deferred.push({url, body, resolve}));
+  };
+  const applyAgain = app.applyCurrentPsd();
+  assert.match(get("psdStatus").textContent, /正在套用 PSD_export_data\.csv/);
+  const loadOther = app.uploadPsdCsv("CSV_OTHER", "other.csv");
+  assert.match(get("psdStatus").textContent, /正在分析 other\.csv/);
+  // 編輯水溫觸發 cancelRequest：#psdStatus 仍必須保留 other.csv 載入提示。
+  get("temperature").value = "90";
+  get("temperature").oninput();
+  assert.match(get("psdStatus").textContent, /正在分析 other\.csv/);
+  pendingPsdLoad.shift().resolve({ok: true, json: async () => psdOther});
+  await loadOther;
+  assert.match(get("psdStatus").textContent, /已解析 other\.csv/);
+  deferred.shift().resolve({ok: true, json: async () => simCustomPsd});
+  await applyAgain;
+
+  // 4) 照片衍生預覽在 pending 套用期間因照片變更失效 -> 立即取消待決套用，且晚到回應不可套用過期照片樣本。
+  get("reset").onclick();
+  const photoClusters = [
+    {id: 0, x: 24, y: 24, bbox: [20, 20, 28, 28], surface: 100, roundness: 0.8, short_axis: 5, long_axis: 6, volume: 400},
+    {id: 1, x: 60, y: 50, bbox: [55, 45, 65, 55], surface: 120, roundness: 0.8, short_axis: 6, long_axis: 7, volume: 500},
+  ];
+  const photoSimDeferred = [];
+  app.fetch = (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/photo/detect") {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          width: 100, height: 80, pixel_scale: 20, min_surface_px: 5, background_median: 200,
+          thresholded_pixels: 220, particle_count: 2, surface_sum_px2: 220,
+          outlines_png_base64: "OUT", clusters: photoClusters, csv: "PHOTO_CSV",
+        }),
+      });
+    }
+    if (url === "/psd") {
+      return Promise.resolve({
+        ok: true,
+        json: async () => samplePsd({source: "P_PSD_export_data.csv", is_baseline: false, model_d32_mm: 0.85, model_dv50_mm: 1.05}),
+      });
+    }
+    return new Promise(resolve => photoSimDeferred.push({url, body, resolve}));
+  };
+  app.setLoadedPhoto({base64: "IMGP", name: "P.png", width: 100, height: 80});
+  get("photoPixelScale").value = "20";
+  get("photoPixelScale").oninput();
+  await app.runPhotoDetect();
+  await app.sendPhotoToPsd();
+  const pendingPhotoApply = app.applyCurrentPsd();
+  assert.match(get("psdApplyState").textContent, /套用中 · P_PSD_export_data\.csv/);
+
+  // 尚未回應前在照片頁移除一顆使照片預覽失效 -> 應立即取消待決照片套用，晚到回應完全忽略。
+  app.erasePhotoClustersAt({x: 24, y: 24}, 5);
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.doesNotMatch(get("psdStatus").textContent, /正在套用/);
+  assert.match(get("resultState").textContent, /照片變更已取消套用/);
+
+  photoSimDeferred.shift().resolve({
+    ok: true,
+    json: async () => ({...simCustomPsd, tds: 77.7, psd: samplePsd({source: "P_PSD_export_data.csv", is_baseline: false})}),
+  });
+  await pendingPhotoApply;
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  assert.equal(get("psdDisclosure").hidden, true);
+  assert.equal(get("metrics").children[3].children[0].textContent, "11.60");
+
+  // 5) Codex #1 精確重現：照片進階參數 min_surface 變更作廢待決套用，晚到回應忽略且後續配方編輯不誤套舊樣本。
+  const photoMinDeferred = [];
+  app.fetch = (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/psd") {
+      return Promise.resolve({
+        ok: true,
+        json: async () => samplePsd({source: "photo_min100.csv", is_baseline: false, model_d32_mm: 0.85, model_dv50_mm: 1.05}),
+      });
+    }
+    return new Promise(resolve => photoMinDeferred.push({url, body, resolve}));
+  };
+  await app.uploadPsdCsv("CSV_PHOTO_MIN100", "photo_min100.csv", null, runInNewContext("photoSourceVersion", app), 100);
+  const pendingPhotoMin = app.applyCurrentPsd();
+  assert.match(get("psdApplyState").textContent, /套用中 · photo_min100\.csv/);
+  get("tab-psd").onclick();
+  get("psdSubPhoto").onclick();
+  get("photoMinSurface").value = "5";
+  get("photoMinSurface").oninput();
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+  photoMinDeferred.shift().resolve({ok: true, json: async () => ({...simCustomPsd, tds: 55.5})});
+  await pendingPhotoMin;
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("psdDisclosure").hidden, true);
+  // 後續配方編輯須走基準 /simulate，不可偷偷套用失效照片樣本。
+  get("temperature").value = "89";
+  const afterInvalidateEdit = app.simulate(app.recipe());
+  assert.equal(photoMinDeferred.at(-1).url, "/simulate");
+  photoMinDeferred.shift().resolve({ok: true, json: async () => simCustomBase91});
+  await afterInvalidateEdit;
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+});
+
+test("Codex #2 & #4：基準粒徑尚未取得時重置／退回清空來源卡與長條；小於 0.0001% 非零占比不顯示為零", async () => {
+  const app = script();
+  const get = app.document.getElementById;
+  const curve = {time: [0, 180]};
+  for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) curve[key] = [0, 10];
+  const baseSim = {
+    starts: [0], pours: [[0, 43, 7]], temperature: 92, curve,
+    valid_cup: true, volume: 249, volume_time: 125, temp_time: 132,
+    stop: 121.1, cup_temp: 74.6, tds: 11.6, ey: 14.5, calibrated_tds: 11.5,
+    measured: {volume: 250, stop: 120.9, cup_temp: 75.0, tds: 11.56, time: [0], inlet: [0]},
+  };
+  const psdA = samplePsd({
+    source: "sampleA.csv",
+    is_baseline: false,
+    model_d32_mm: 0.91,
+    model_dv50_mm: 1.13,
+    below_range_count: 1,
+    above_range_count: 0,
+    below_range_volume_fraction: 1e-9,
+    above_range_volume_fraction: 0,
+    out_of_range_volume_fraction: 1e-9,
+  });
+  const simResA = {
+    starts: [0], curve, valid_cup: true, volume: 252, volume_time: 180, temp_time: 180,
+    stop: 128.5, cup_temp: 73.7, tds: 13.5, ey: 16.2, psd: psdA,
+    baseline_comparison: {stop: 128.3, volume: 252, volume_time: 180, temp_time: 180, valid_cup: true, cup_temp: 73.7, tds: 11.6, ey: 14.6},
+  };
+  app.reference = baseSim;
+  runInNewContext("baseline = reference; baselinePsd = null; previewPsd = null; reset()", app);
+
+  // GET /psd 失敗，但使用者仍可上傳並套用自訂 CSV。
+  app.fetch = async (url) => {
+    if (url === "/psd") throw new Error("offline");
+    return {ok: true, json: async () => simResA};
+  };
+  await app.loadBaselinePsd();
+  assert.equal(get("brewPsdSource").textContent, "基準 · Kinu 29 4:12");
+  assert.match(get("brewPsdMeta").textContent, /尚未取得/);
+  assert.equal(get("brewPsdBars").children.length, 0);
+
+  // #4：formatSharePct 對極小正值 1e-9 / 5e-7 顯示 <0.0001%，對 0 顯示 0.00%，並正確反映於粒徑摘要與揭露。
+  assert.equal(app.formatSharePct(0), "0.00%");
+  assert.equal(app.formatSharePct(1e-9), "<0.0001%");
+  assert.equal(app.formatSharePct(5e-7), "<0.0001%");
+  assert.equal(app.formatSharePct(1e-6), "0.0001%");
+  assert.equal(app.formatSharePct(0.62782609), "62.78%");
+
+  app.fetch = async (url) => {
+    if (url === "/psd") return {ok: true, json: async () => psdA};
+    return {ok: true, json: async () => simResA};
+  };
+  await app.uploadPsdCsv("CSV_A", "sampleA.csv");
+  assert.match(get("psdRangeSummary").textContent, /<0\.0001%/);
+  assert.doesNotMatch(get("psdRangeSummary").textContent, /低於 0\.075 mm 占 0\.0000%/);
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("brewPsdBars").children.length, 9);
+  assert.match(get("psdDisclosure").textContent, /<0\.0001%/);
+
+  // #2a：重置基準後，即使 baselinePsd 為 null，來源卡也必須還原基準名稱、標明尚未取得並清空 9 根長條。
+  get("reset").onclick();
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("brewPsdSource").textContent, "基準 · Kinu 29 4:12");
+  assert.match(get("brewPsdMeta").textContent, /尚未取得/);
+  assert.equal(get("brewPsdBars").children.length, 0);
+
+  // #2b：再套用一次並於原基準配方按退回基準粒徑，來源卡亦須同步清空，不殘留 sampleA.csv。
+  await app.applyCurrentPsd();
+  assert.equal(get("brewPsdSource").textContent, "sampleA.csv");
+  assert.equal(get("brewPsdBars").children.length, 9);
+  await app.revertToBaselinePsd();
+  assert.equal(get("brewPsdBadge").textContent, "基準");
+  assert.equal(get("brewPsdSource").textContent, "基準 · Kinu 29 4:12");
+  assert.match(get("brewPsdMeta").textContent, /尚未取得/);
+  assert.equal(get("brewPsdBars").children.length, 0);
+});

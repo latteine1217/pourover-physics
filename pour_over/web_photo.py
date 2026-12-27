@@ -417,6 +417,7 @@ def run_photo_detect(data: object) -> dict:
         "width": width,
         "height": height,
         "pixel_scale": float(pixel_scale),
+        "min_surface_px": float(params.min_surface),
         "background_median": float(thr.background_median),
         "thresholded_pixels": thresholded_pixels,
         "particle_count": int(full_result.nclusters),

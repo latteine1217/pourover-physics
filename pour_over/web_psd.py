@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .psd import (
     DEFAULT_BIN_EDGES_MM,
+    DETECTION_FLOOR_SURFACE_PX,
     infer_psd_bins,
     infer_psd_summary,
     load_psd_raw_csv,
@@ -32,10 +33,56 @@ from .psd import (
 MAX_PSD_BODY = 4 * 1024 * 1024
 MAX_PSD_ROWS = 50_000
 MAX_SOURCE_LEN = 80
+MIN_SURFACE_PX_LO = 1.0
+MIN_SURFACE_PX_HI = 10_000.0
 BASELINE_PSD_SOURCE = "基準 · Kinu 29 4:12"
 REQUIRED_RAW_COLUMNS = ("PIXEL_SCALE", "SHORT_AXIS", "LONG_AXIS", "SURFACE")
 OPTIONAL_POSITIVE_COLUMNS = ("ROUNDNESS", "VOLUME")
 STATS_CSV_COLUMNS = frozenset({"AVG_DIAM", "STD_DIAM", "AVG_SURF", "STD_SURF"})
+
+
+def validate_min_surface(value: object) -> float | None:
+    """檢核選填的偵測最小面積（px²）；未提供時回傳 None 以套用 5 px² 預設假設。"""
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("最小面積須為 1–10000 px² 的有限數值")
+    num = float(value)
+    if not (MIN_SURFACE_PX_LO <= num <= MIN_SURFACE_PX_HI):
+        raise ValueError("最小面積須為 1–10000 px² 的有限數值")
+    return num
+
+
+def _model_scales_from_bins(model_bins: list[dict]) -> tuple[float, float]:
+    """沿用 V60Params 分箱加權與線性內插公式計算模型實際採用的 d32 與 Dv50 [mm]。"""
+    rows = sorted(model_bins, key=lambda r: float(r["d_lo_mm"]))
+    vol_total = sum(max(float(r["volume_fraction"]), 0.0) for r in rows)
+    if vol_total <= 0.0:
+        raise ValueError("PSD 分箱的體積占比總和必須為正")
+    surface_area_mm_inv = sum(
+        (max(float(r["volume_fraction"]), 0.0) / vol_total)
+        * float(r["surface_to_volume_mm_inv_vol_weighted"])
+        for r in rows
+    )
+    model_d32_mm = 6.0 / max(surface_area_mm_inv, 1e-12)
+
+    target = 0.50 * vol_total
+    cumulative = 0.0
+    model_dv50_mm = float(rows[-1]["d_hi_mm"])
+    for row in rows:
+        weight = max(float(row["volume_fraction"]), 0.0)
+        d_lo = float(row["d_lo_mm"])
+        d_hi = float(row["d_hi_mm"])
+        next_cumulative = cumulative + weight
+        if target <= next_cumulative or row is rows[-1]:
+            if weight <= 1e-12:
+                model_dv50_mm = d_hi
+            else:
+                frac = min(max((target - cumulative) / weight, 0.0), 1.0)
+                model_dv50_mm = d_lo + frac * (d_hi - d_lo)
+            break
+        cumulative = next_cumulative
+    return model_d32_mm, model_dv50_mm
 
 
 def sanitize_source_name(name: object, default: str = "自訂 CSV") -> str:
@@ -117,21 +164,38 @@ def _format_psd_payload(
     *,
     source: str,
     is_baseline: bool,
+    min_surface_px: float | None = None,
 ) -> dict:
     """組裝前端顯示與驗證所需的 PSD 摘要與完整 9 桶分布（含空桶與截斷標記）。"""
     lo_edge = float(DEFAULT_BIN_EDGES_MM[0])
     hi_edge = float(DEFAULT_BIN_EDGES_MM[-1])
-    detection_floor = float(summary["detection_floor_mm"])
+    pixel_scale = float(summary["pixel_scale_px_per_mm"])
+    # 偵測下限沿用面積等效直徑 2*sqrt(A/pi)/px_per_mm；未提供 min_surface 時明示 5 px² 預設假設，
+    # 絕不以樣本內最小顆粒面積代替。
+    detection_floor_assumed = min_surface_px is None
+    surface_px = float(DETECTION_FLOOR_SURFACE_PX) if detection_floor_assumed else float(min_surface_px)
+    detection_floor = 2.0 * math.sqrt(surface_px / math.pi) / pixel_scale
 
     below_count = 0
     above_count = 0
+    total_volume = 0.0
+    below_volume = 0.0
+    above_volume = 0.0
     for particle in raw["particles"]:
         diam = particle["diameter_eq_mm"]
+        vol = float(particle["volume_mm3"])
+        total_volume += vol
         if diam < lo_edge:
             below_count += 1
+            below_volume += vol
         elif diam >= hi_edge:
             above_count += 1
+            above_volume += vol
     in_range_count = int(summary["particle_count"]) - below_count - above_count
+    below_vol_frac = below_volume / total_volume if total_volume > 0.0 else 0.0
+    above_vol_frac = above_volume / total_volume if total_volume > 0.0 else 0.0
+    out_vol_frac = (below_volume + above_volume) / total_volume if total_volume > 0.0 else 0.0
+    model_d32_mm, model_dv50_mm = _model_scales_from_bins(model_bins)
 
     bins_by_index = {int(item["bin_index"]): item for item in model_bins}
     full_bins = []
@@ -157,9 +221,16 @@ def _format_psd_payload(
         "above_range_count": above_count,
         "d32_mm": float(summary["model_d32_mm"]),
         "dv50_mm": float(summary["model_Dv50_mm"]),
-        "pixel_scale_px_per_mm": float(summary["pixel_scale_px_per_mm"]),
+        "model_d32_mm": float(model_d32_mm),
+        "model_dv50_mm": float(model_dv50_mm),
+        "below_range_volume_fraction": float(below_vol_frac),
+        "above_range_volume_fraction": float(above_vol_frac),
+        "out_of_range_volume_fraction": float(out_vol_frac),
+        "pixel_scale_px_per_mm": pixel_scale,
         "um_per_px": float(summary["um_per_px"]),
         "detection_floor_mm": detection_floor,
+        "detection_floor_surface_px": surface_px,
+        "detection_floor_assumed": detection_floor_assumed,
         "bin_edges_mm": [float(edge) for edge in DEFAULT_BIN_EDGES_MM],
         "bins": full_bins,
     }
@@ -173,23 +244,43 @@ def _ensure_particles_in_bin_range(raw: dict) -> None:
         raise ValueError(f"沒有顆粒落在模型分箱範圍 {lo_edge:g}–{hi_edge:g} mm 內，請確認 PIXEL_SCALE 與原始檔案")
 
 
-def analyze_psd_csv_file(raw_path: str | Path, *, source: str, is_baseline: bool) -> dict:
+def analyze_psd_csv_file(
+    raw_path: str | Path,
+    *,
+    source: str,
+    is_baseline: bool,
+    min_surface: object = None,
+) -> dict:
     """從磁碟上的原始顆粒 CSV 計算完整摘要與 9 桶分布。"""
+    validated_min_surface = validate_min_surface(min_surface)
     raw = load_psd_raw_csv(raw_path)
     _ensure_particles_in_bin_range(raw)
     summary = infer_psd_summary(raw_path)
     model_bins = infer_psd_bins(raw_path)
-    return _format_psd_payload(raw, summary, model_bins, source=source, is_baseline=is_baseline)
+    return _format_psd_payload(
+        raw, summary, model_bins,
+        source=source,
+        is_baseline=is_baseline,
+        min_surface_px=validated_min_surface,
+    )
 
 
-def analyze_psd_csv_text(csv_text: object, *, filename: object = None) -> dict:
+def analyze_psd_csv_text(
+    csv_text: object,
+    *,
+    filename: object = None,
+    min_surface: object = None,
+) -> dict:
     """在隔離暫存目錄中驗證並解析上傳的原始顆粒 CSV。"""
     source = sanitize_source_name(filename)
+    validated_min_surface = validate_min_surface(min_surface)
     clean_csv = validate_psd_csv_text(csv_text)
     with tempfile.TemporaryDirectory(prefix="v60_psd_") as tmp_dir:
         raw_path = Path(tmp_dir) / "PSD_export_data.csv"
         raw_path.write_text(clean_csv, encoding="utf-8")
-        return analyze_psd_csv_file(raw_path, source=source, is_baseline=False)
+        return analyze_psd_csv_file(
+            raw_path, source=source, is_baseline=False, min_surface=validated_min_surface,
+        )
 
 
 def build_params_from_psd_csv(
@@ -198,8 +289,10 @@ def build_params_from_psd_csv(
     bins_path: Path,
     *,
     temperature_C: float,
+    min_surface: object = None,
 ):
     """依既有 PSD 管線重建 V60Params，固定其餘校準值並以新 PSD 先驗覆寫 k_beta。"""
+    validated_min_surface = validate_min_surface(min_surface)
     raw = load_psd_raw_csv(raw_path)
     _ensure_particles_in_bin_range(raw)
     summary = infer_psd_summary(raw_path)
@@ -208,5 +301,10 @@ def build_params_from_psd_csv(
     overrides = psd_overrides_for_model(summary, bins_path)
     probe = replace(base_params, T_brew=temperature_C + 273.15, **overrides)
     params = replace(probe, k_beta=probe.k_beta_prior_from_psd())
-    psd_payload = _format_psd_payload(raw, summary, model_bins, source="自訂 CSV", is_baseline=False)
+    psd_payload = _format_psd_payload(
+        raw, summary, model_bins,
+        source="自訂 CSV",
+        is_baseline=False,
+        min_surface_px=validated_min_surface,
+    )
     return params, psd_payload

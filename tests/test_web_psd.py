@@ -314,6 +314,120 @@ class WebPsdTest(unittest.TestCase):
         self.assertIn("error", self.request("/simulate-psd", json.dumps({**CUSTOM, "csv": KINU29_RAW.read_text(encoding="utf-8")}), 503))
         self.assertTrue(self.request("/psd"))
 
+    def test_synthetic_4mm_clumps_model_scales_and_out_of_range_volume_fraction(self):
+        # 在 Kinu 29 基準 CSV 加 20 顆直徑 4 mm 合成圓粒，驗證全樣本與模型採用值、排除體積占比與模擬一致。
+        raw29 = KINU29_RAW.read_text(encoding="utf-8")
+        scale = 34.2658
+        radius_px = 2.0 * scale
+        surface_px2 = float(np.pi * radius_px * radius_px)
+        extra_rows = [
+            f"{10000 + i},{surface_px2},1.0,{radius_px},{radius_px},{surface_px2 * radius_px},{scale}"
+            for i in range(20)
+        ]
+        clumped_csv = raw29.rstrip() + "\n" + "\n".join(extra_rows) + "\n"
+
+        base_psd = self.request("/psd")
+        clumped_psd = self.request("/psd", json.dumps({"csv": clumped_csv, "filename": "clumps_4mm.csv"}))
+
+        self.assertEqual(clumped_psd["particle_count"], 1961)
+        self.assertEqual(clumped_psd["in_range_count"], 1922)
+        self.assertEqual(clumped_psd["below_range_count"], 19)
+        self.assertEqual(clumped_psd["above_range_count"], 20)
+        self.assertAlmostEqual(clumped_psd["d32_mm"], 1.979794508246, places=9)
+        self.assertAlmostEqual(clumped_psd["dv50_mm"], 4.0, places=12)
+        self.assertAlmostEqual(clumped_psd["above_range_volume_fraction"] * 100.0, 62.782609, places=5)
+        self.assertGreater(clumped_psd["below_range_volume_fraction"], 0.0)
+        self.assertAlmostEqual(
+            clumped_psd["out_of_range_volume_fraction"],
+            clumped_psd["below_range_volume_fraction"] + clumped_psd["above_range_volume_fraction"],
+            places=15,
+        )
+        # 模型採用的 d32 / Dv50 必須與 V60Params 完全一致，且與基準相同。
+        self.assertAlmostEqual(clumped_psd["model_d32_mm"], 1.06916000512, places=9)
+        self.assertAlmostEqual(clumped_psd["model_dv50_mm"], 1.34814516983, places=9)
+        self.assertAlmostEqual(base_psd["model_d32_mm"], self.state.params.d32 * 1e3, places=15)
+        self.assertAlmostEqual(base_psd["model_dv50_mm"], self.state.params.Dv50 * 1e3, places=15)
+        self.assertEqual(clumped_psd["model_d32_mm"], base_psd["model_d32_mm"])
+        self.assertEqual(clumped_psd["model_dv50_mm"], base_psd["model_dv50_mm"])
+        self.assertEqual(clumped_psd["bins"], base_psd["bins"])
+
+        # 套用含 4 mm 團塊的 CSV 與套用原基準 CSV 的模擬曲線與指標須完全相同。
+        baseline = self.request("/baseline")
+        recipe = {"temperature": baseline["temperature"], "pours": baseline["pours"]}
+        sim_base = self.request("/simulate", json.dumps(recipe))
+        sim_clumped = self.request("/simulate-psd", json.dumps({**recipe, "csv": clumped_csv}))
+        self.assertEqual(sim_clumped["curve"], sim_base["curve"])
+        for key in ("stop", "volume", "cup_temp", "tds", "ey"):
+            self.assertEqual(sim_clumped[key], sim_base[key])
+            self.assertEqual(sim_clumped["baseline_comparison"][key], sim_base[key])
+
+    def test_same_recipe_baseline_comparison_and_replay_difference_attribution(self):
+        baseline = self.request("/baseline")
+        recipe = {"temperature": baseline["temperature"], "pours": baseline["pours"]}
+        seg_base = self.request("/simulate", json.dumps(recipe))
+        raw29 = KINU29_RAW.read_text(encoding="utf-8")
+        sim_psd29 = self.request("/simulate-psd", json.dumps({**recipe, "csv": raw29}))
+
+        # 重播停流 121.13 s 與分段停流 128.33 s 不同，但同配方比較必須逐項一致（差異為 0）。
+        self.assertAlmostEqual(baseline["stop"], 121.13, places=2)
+        self.assertAlmostEqual(seg_base["stop"], 128.33, places=2)
+        self.assertEqual(sim_psd29["volume_time"], 180)
+        self.assertEqual(sim_psd29["temp_time"], 180)
+        comp = sim_psd29["baseline_comparison"]
+        self.assertEqual(comp["volume_time"], 180)
+        self.assertEqual(comp["temp_time"], 180)
+        self.assertEqual(comp["valid_cup"], seg_base["valid_cup"])
+        for key in ("stop", "volume", "cup_temp", "tds", "ey"):
+            self.assertEqual(comp[key], seg_base[key])
+            self.assertEqual(sim_psd29[key], comp[key])
+
+        # 更換配方（CUSTOM）與 Kinu 28 時，baseline_comparison 須同步對應 CUSTOM 配方。
+        seg_custom = self.request("/simulate", json.dumps(CUSTOM))
+        raw28 = KINU28_RAW.read_text(encoding="utf-8")
+        sim_psd28 = self.request("/simulate-psd", json.dumps({**CUSTOM, "csv": raw28}))
+        for key in ("stop", "volume", "cup_temp", "tds", "ey"):
+            self.assertEqual(sim_psd28["baseline_comparison"][key], seg_custom[key])
+        self.assertNotAlmostEqual(sim_psd28["tds"], sim_psd28["baseline_comparison"]["tds"], places=2)
+
+    def test_min_surface_floor_override_default_assumption_and_validation(self):
+        # 100 px/mm 下：min_surface = 100 px² -> 下限 112.84 μm（B1 截斷、B2 正常）；
+        # 未提供 min_surface -> 預設假設 5 px² -> 下限 25.23 μm（不以樣本最小值 200 px² 代替）。
+        csv_100 = (
+            "ID,SURFACE,ROUNDNESS,SHORT_AXIS,LONG_AXIS,VOLUME,PIXEL_SCALE\n"
+            "0,200,1.0,7.9788456,7.9788456,1595.769,100.0\n"
+            "1,8000,1.0,50.46265,50.46265,403701.2,100.0\n"
+        )
+        default_psd = self.request("/psd", json.dumps({"csv": csv_100, "filename": "direct.csv"}))
+        self.assertTrue(default_psd["detection_floor_assumed"])
+        self.assertAlmostEqual(default_psd["detection_floor_surface_px"], 5.0, places=12)
+        self.assertAlmostEqual(default_psd["detection_floor_mm"] * 1000.0, 25.2313252202, places=2)
+        self.assertFalse(default_psd["bins"][0]["censored"])
+        self.assertFalse(default_psd["bins"][1]["censored"])
+
+        photo_psd = self.request("/psd", json.dumps({"csv": csv_100, "filename": "photo.csv", "min_surface": 100}))
+        self.assertFalse(photo_psd["detection_floor_assumed"])
+        self.assertAlmostEqual(photo_psd["detection_floor_surface_px"], 100.0, places=12)
+        self.assertAlmostEqual(photo_psd["detection_floor_mm"] * 1000.0, 112.8379167096, places=2)
+        self.assertTrue(photo_psd["bins"][0]["censored"])
+        self.assertFalse(photo_psd["bins"][1]["censored"])
+
+        # /simulate-psd 亦須沿用 min_surface，保持與 /psd 截斷資訊一致。
+        sim_photo = self.request("/simulate-psd", json.dumps({**CUSTOM, "csv": csv_100, "min_surface": 100}))
+        self.assertFalse(sim_photo["psd"]["detection_floor_assumed"])
+        self.assertAlmostEqual(sim_photo["psd"]["detection_floor_surface_px"], 100.0, places=12)
+        self.assertAlmostEqual(sim_photo["psd"]["detection_floor_mm"] * 1000.0, 112.8379167096, places=2)
+        self.assertTrue(sim_photo["psd"]["bins"][0]["censored"])
+
+        # 非法 min_surface 一律 400。
+        for bad_min in (0, -5, 0.5, 10001, "100", True, [], {}, float("nan"), float("inf")):
+            with self.subTest(bad_min=bad_min):
+                if isinstance(bad_min, float) and not np.isfinite(bad_min):
+                    raw_body = '{"csv":"' + csv_100.replace("\n", "\\n") + '","min_surface":1e9999}'
+                    self.request("/psd", raw_body, status=400)
+                else:
+                    self.request("/psd", json.dumps({"csv": csv_100, "min_surface": bad_min}), status=400)
+                    self.request("/simulate-psd", json.dumps({**CUSTOM, "csv": csv_100, "min_surface": bad_min}), status=400)
+
 
 if __name__ == "__main__":
     unittest.main()
