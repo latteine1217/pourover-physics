@@ -2,6 +2,7 @@
 
 import json
 import logging
+import tempfile
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,11 +22,24 @@ from .observation import (
     model_level_stop_time, observed_stop_time_from_layer,
 )
 from .params import PourProtocol
+from .web_photo import MAX_PHOTO_BODY, run_photo_detect, run_photo_threshold
+from .web_psd import (
+    BASELINE_PSD_SOURCE, MAX_PSD_BODY, analyze_psd_csv_file, analyze_psd_csv_text,
+    build_params_from_psd_csv, validate_psd_csv_text,
+)
 
 HOST = "127.0.0.1"
 PORT = 8765
 HORIZON = 180
 MAX_BODY = 4096
+POST_LIMITS = {
+    "/simulate": MAX_BODY,
+    "/psd": MAX_PSD_BODY,
+    "/simulate-psd": MAX_PSD_BODY,
+    "/photo/threshold": MAX_PHOTO_BODY,
+    "/photo/detect": MAX_PHOTO_BODY,
+}
+PHOTO_ROUTES = frozenset({"/photo/threshold", "/photo/detect"})
 ASSETS = {
     "/": ("app.html", "text/html"),
     "/app.css": ("app.css", "text/css"),
@@ -130,9 +144,7 @@ def _validate(data):
     return PourProtocol(pours=pours)
 
 
-def _custom(state, case, data):
-    protocol = _validate(data)
-    params = replace(state.params, T_brew=data["temperature"] + 273.15)
+def _simulate_custom_params(state, case, protocol, params):
     sim = simulate_brew(params, protocol, t_end=HORIZON, **SOLVER_FINE)
     layer = apply_outflow_lag(
         sim, state.tau_lag_s, ambient_temp_C=case["ambient_temp_C"],
@@ -154,6 +166,35 @@ def _custom(state, case, data):
             stop = crossing
     result = _metrics(sim, layer, HORIZON, HORIZON, stop, valid_cup=valid_cup)
     return dict(result, starts=protocol.pour_start_times())
+
+
+def _custom(state, case, data):
+    protocol = _validate(data)
+    params = replace(state.params, T_brew=data["temperature"] + 273.15)
+    return _simulate_custom_params(state, case, protocol, params)
+
+
+def _analyze_psd_request(data):
+    if not isinstance(data, dict) or "csv" not in data or not set(data.keys()) <= {"csv", "filename"}:
+        raise ValueError("請提供原始顆粒 CSV 內容")
+    return analyze_psd_csv_text(data["csv"], filename=data.get("filename"))
+
+
+def _custom_psd(state, case, data):
+    if not isinstance(data, dict) or data.keys() != {"temperature", "pours", "csv"}:
+        raise ValueError("請提供水溫、注水段落與原始顆粒 CSV")
+    protocol = _validate({"temperature": data["temperature"], "pours": data["pours"]})
+    clean_csv = validate_psd_csv_text(data["csv"])
+    with tempfile.TemporaryDirectory(prefix="v60_sim_psd_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        raw_path = tmp_path / "PSD_export_data.csv"
+        bins_path = tmp_path / "psd_bins.csv"
+        raw_path.write_text(clean_csv, encoding="utf-8")
+        params, psd_payload = build_params_from_psd_csv(
+            state.params, raw_path, bins_path, temperature_C=data["temperature"],
+        )
+        result = _simulate_custom_params(state, case, protocol, params)
+    return dict(result, psd=psd_payload)
 
 
 def _json(data):
@@ -190,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/baseline":
             self._send(200, self.server.baseline)
+        elif self.path == "/psd":
+            self._send(200, self.server.baseline_psd)
         elif self.path in self.server.assets:
             self._send(200, *self.server.assets[self.path])
         else:
@@ -198,7 +241,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._local():
             return
-        if self.path != "/simulate":
+        max_body = POST_LIMITS.get(self.path)
+        if max_body is None:
             return self._error(404, "找不到資源")
         if self.headers.get_content_type() != "application/json":
             return self._error(415, "請使用 JSON")
@@ -206,17 +250,30 @@ class Handler(BaseHTTPRequestHandler):
         if (len(lengths) != 1 or self.headers.get_all("Transfer-Encoding")
                 or not lengths[0].isascii() or not lengths[0].isdecimal()):
             return self._error(400, "請確認請求長度")
-        if len(lengths[0]) > 10 or int(lengths[0]) > MAX_BODY:
+        if len(lengths[0]) > 10 or int(lengths[0]) > max_body:
             return self._error(413, "請求過大")
         try:
             data = json.loads(self.rfile.read(int(lengths[0])).decode())
+            # 照片分析採獨立併發名額，避免重度影像計算阻塞沖煮模擬。
+            slots = self.server.photo_slots if self.path in PHOTO_ROUTES else self.server.slots
             # 完整讀取請求後才判斷過載，讓客戶端能收到 HTTP 回應。
-            if not self.server.slots.acquire(blocking=False):
-                return self._error(503, "模擬忙碌中，請稍後再試")
+            if not slots.acquire(blocking=False):
+                msg = "照片分析忙碌中，請稍後再試" if self.path in PHOTO_ROUTES else "模擬忙碌中，請稍後再試"
+                return self._error(503, msg)
             try:
-                result = _json(_custom(self.server.state, self.server.case, data))
+                if self.path == "/simulate":
+                    payload = _custom(self.server.state, self.server.case, data)
+                elif self.path == "/psd":
+                    payload = _analyze_psd_request(data)
+                elif self.path == "/simulate-psd":
+                    payload = _custom_psd(self.server.state, self.server.case, data)
+                elif self.path == "/photo/threshold":
+                    payload = run_photo_threshold(data)
+                else:
+                    payload = run_photo_detect(data)
+                result = _json(payload)
             finally:
-                self.server.slots.release()
+                slots.release()
         except (UnicodeError, json.JSONDecodeError, RecursionError):
             return self._error(400, "JSON 格式錯誤")
         except ValueError as exc:
@@ -231,17 +288,23 @@ class LocalServer(ThreadingHTTPServer):
     def __init__(self, address, handler):
         super().__init__(address, handler)
         self.slots = BoundedSemaphore(4)
+        self.photo_slots = BoundedSemaphore(2)
 
 
 def make_server(port=PORT):
-    path = canonical_case_dir() / CANONICAL_FLOW_CSV_NAME
+    case_dir = canonical_case_dir()
+    path = case_dir / CANONICAL_FLOW_CSV_NAME
     state = load_calibrated_state(path, summary_path_for(path))
     case = prepare_measured_case(path, preprocess=True)
     baseline = _json(_baseline(state, case))
+    baseline_psd = _json(analyze_psd_csv_file(
+        case_dir / "PSD_export_data.csv", source=BASELINE_PSD_SOURCE, is_baseline=True,
+    ))
     directory = Path(__file__).with_name("web_assets")
     assets = {url: ((directory / name).read_bytes(), mime) for url, (name, mime) in ASSETS.items()}
     server = LocalServer((HOST, port), Handler)
     server.state, server.case, server.baseline, server.assets = state, case, baseline, assets
+    server.baseline_psd = baseline_psd
     return server
 
 

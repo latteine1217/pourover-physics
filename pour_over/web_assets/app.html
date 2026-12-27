@@ -11,10 +11,15 @@
 <body>
   <header class="wrap row">
     <h1>V60 <span>單杯模擬</span></h1>
-    <p>淺焙 20 g · Kinu 29 · 4:12</p>
+    <nav class="tabs" role="tablist" aria-label="功能分頁">
+      <button type="button" role="tab" id="tab-brew" aria-selected="true" aria-controls="panel-brew" tabindex="0">沖煮模擬</button>
+      <button type="button" role="tab" id="tab-psd" aria-selected="false" aria-controls="panel-psd" tabindex="-1">粒徑分析</button>
+    </nav>
+    <p id="headerMeta">淺焙 20 g · Kinu 29 · 4:12</p>
     <button type="button" id="reset">重置基準</button>
   </header>
-  <main class="wrap">
+
+  <main class="wrap" id="panel-brew" role="tabpanel" aria-labelledby="tab-brew">
     <form id="recipe" novalidate>
       <fieldset id="inputs" disabled>
         <div class="water">
@@ -47,6 +52,19 @@
           <summary>注水限制</summary>
           <p>水溫 60–100 °C，最多 10 段，總量 ≤ 500 mL，流率 ≤ 20 mL/s。每段至少 1 秒，180 秒內注完。</p>
         </details>
+        <div id="brewPsd" class="psd-card">
+          <div class="row">
+            <h3>粒徑來源</h3>
+            <span id="brewPsdBadge" class="tag">基準</span>
+          </div>
+          <p id="brewPsdSource" class="psd-source-name">基準 · Kinu 29 4:12</p>
+          <p id="brewPsdMeta" class="hint">載入粒徑分布中…</p>
+          <div id="brewPsdBars" class="mini-bars" aria-hidden="true"></div>
+          <div class="row psd-card-actions">
+            <button type="button" id="openPsd">檢視 / 更換</button>
+            <button type="button" id="revertBrewPsd" class="ghost" hidden>退回基準粒徑</button>
+          </div>
+        </div>
         <button type="submit" id="simulate" class="primary">模擬分段注水</button>
       </fieldset>
       <div id="feedback">
@@ -62,6 +80,7 @@
       </div>
       <div id="metrics"></div>
       <p id="notice" role="status"></p>
+      <p id="psdDisclosure" class="disclosure" hidden></p>
       <div class="row timeline-title">
         <h3>注水時間軸 (s)</h3>
         <span class="hint" id="dragHint">點選段落，拖曳調整開始時間</span>
@@ -105,10 +124,202 @@
           <p id="readings"></p>
           <p id="calibration"></p>
           <p id="notes"></p>
-          <p>粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。</p>
+          <p id="scopeNote">粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。</p>
         </details>
       </div>
     </section>
+  </main>
+
+  <main class="wrap" id="panel-psd" role="tabpanel" aria-labelledby="tab-psd" hidden>
+    <div class="psd-sidebar">
+      <div class="subtabs" role="group" aria-label="粒徑資料來源">
+        <button type="button" id="psdSubCsv" aria-pressed="true">CSV 匯入</button>
+        <button type="button" id="psdSubPhoto" aria-pressed="false">照片分析</button>
+      </div>
+
+      <div id="psdCsvControls">
+        <h2>粒徑匯入</h2>
+        <div id="psdDropzone" class="dropzone">
+          <p class="drop-title">拖放 PSD_export_data.csv 至此</p>
+          <p class="hint">來自 coffeegrindsize 之原始顆粒檔（非 _stats.csv），上限 4 MB。</p>
+          <input type="file" id="psdFile" accept=".csv,text/csv" hidden>
+          <button type="button" id="psdPick">選擇 CSV 檔案</button>
+        </div>
+        <button type="button" id="psdUseBaseline" class="ghost full" hidden>檢視基準（Kinu 29 4:12）</button>
+        <div class="psd-apply">
+          <div class="row">
+            <h3>套用至沖煮</h3>
+            <span id="psdApplyState" class="tag">使用基準</span>
+          </div>
+          <p id="psdApplyNote" class="hint">僅在按下「套用至沖煮」後，才會以目前粒徑搭配現有水溫與注水設定進行分段模擬。</p>
+          <button type="button" id="applyPsd" class="primary" disabled>套用至沖煮</button>
+          <button type="button" id="revertPsd" class="ghost full" hidden>退回基準粒徑</button>
+        </div>
+        <div id="psdFeedback">
+          <p id="psdStatus" role="status">載入基準粒徑中…</p>
+        </div>
+      </div>
+
+      <div id="psdPhotoControls" hidden>
+        <h2>照片分析</h2>
+        <div id="photoDropzone" class="dropzone">
+          <p class="drop-title">拖放咖啡粉照片至此</p>
+          <p class="hint">支援 PNG / JPEG，上限 16 MB。僅於本機當次處理，不永久留存。</p>
+          <input type="file" id="photoFile" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden>
+          <button type="button" id="photoPick">選擇照片檔</button>
+        </div>
+        <p id="photoFileMeta" class="hint photo-file-meta">尚未載入照片</p>
+
+        <div class="photo-block">
+          <div class="row">
+            <h3>1. 比例尺校正</h3>
+            <button type="button" id="photoToolRef" aria-pressed="false" disabled>畫參考線</button>
+          </div>
+          <p id="photoRefInfo" class="hint">畫線量測已知物體，或直接輸入 px/mm。</p>
+          <div class="photo-fields">
+            <label>參考長度 (mm)<input id="photoRefMm" type="number" min="0.01" max="1000" step="any" placeholder="例 10"></label>
+            <label>比例尺 (px/mm)<input id="photoPixelScale" type="number" min="0.01" max="1000000" step="any" placeholder="例 34.3"></label>
+          </div>
+        </div>
+
+        <div class="photo-block">
+          <div class="row">
+            <h3>2. 分析區域 ROI（選填）</h3>
+            <span id="photoRoiInfo" class="hint">全圖</span>
+          </div>
+          <div class="row actions">
+            <button type="button" id="photoToolRoi" aria-pressed="false" disabled>圈選 ROI</button>
+            <button type="button" id="photoCloseRoi" disabled>完成圈選</button>
+            <button type="button" id="photoClearRoi" class="ghost" disabled>清除</button>
+          </div>
+          <p class="hint">大圖可框選含咖啡粉之局部區域，避免超過單次偵測上限（400 萬像素）。</p>
+        </div>
+
+        <div class="photo-block">
+          <div class="row">
+            <label for="photoThreshold"><strong>3. 閾值 (%)</strong></label>
+            <input id="photoThreshold" type="number" min="1" max="99" step="0.1" value="58.8">
+          </div>
+          <input id="photoThresholdRange" aria-label="閾值 (%)" type="range" min="5" max="95" step="0.2" value="58.8">
+          <details id="photoAdvanced">
+            <summary>進階偵測參數（預設同原版）</summary>
+            <div class="photo-fields">
+              <label>最小面積 (px²)<input id="photoMinSurface" type="number" min="1" max="10000" step="1" value="5"></label>
+              <label>最大半徑 (px)<input id="photoMaxAxis" type="number" min="5" max="500" step="1" value="100"></label>
+              <label>最小圓度<input id="photoMinRoundness" type="number" min="0" max="1" step="0.05" value="0"></label>
+              <label class="checkbox-field"><input id="photoQuick" type="checkbox"> 快速模式</label>
+            </div>
+          </details>
+          <div class="row actions">
+            <button type="button" id="photoPreviewBtn" disabled>閾值預覽</button>
+            <button type="button" id="photoDetectBtn" class="primary inline-primary" disabled>偵測顆粒</button>
+          </div>
+        </div>
+
+        <div class="photo-block">
+          <div class="row">
+            <h3>4. 移除誤判與匯出</h3>
+            <button type="button" id="photoToolErase" aria-pressed="false" disabled>移除誤判</button>
+          </div>
+          <div class="row erase-row">
+            <label for="photoEraseRadius" class="hint">橡皮擦半徑</label>
+            <input id="photoEraseRadius" type="range" min="8" max="60" step="2" value="20" disabled>
+            <output id="photoEraseRadiusOut" class="hint">20 px</output>
+          </div>
+          <button type="button" id="photoRestoreErased" class="ghost full" hidden>復原全部移除</button>
+          <div class="row actions">
+            <button type="button" id="photoExportCsv" disabled>匯出 CSV</button>
+            <button type="button" id="photoSendToPsd" class="primary inline-primary" disabled>轉進粒徑分析</button>
+          </div>
+        </div>
+
+        <div id="photoFeedback">
+          <p id="photoStatus" role="status">請先上傳咖啡粉照片（PNG / JPEG）。</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="psdCsvPane">
+      <section id="psdPanel">
+        <div class="row psd-header">
+          <div>
+            <h2 id="psdTitle">粒徑分布</h2>
+            <p id="psdSourceLine" class="hint">基準 · Kinu 29 4:12</p>
+          </div>
+          <div class="metric-toggle" role="group" aria-label="分布占比類型">
+            <button type="button" id="psdModeVol" aria-pressed="true">體積占比</button>
+            <button type="button" id="psdModeNum" aria-pressed="false">數量占比</button>
+          </div>
+        </div>
+        <div id="psdMetrics"></div>
+        <article class="psd-chart-box">
+          <div class="row">
+            <h3 id="psdChartTitle">Particle Size Distribution — Volume Share (%)</h3>
+            <div class="legend">
+              <span class="psd-normal">Model bin</span>
+              <span class="psd-censored">Censored (&lt; floor)</span>
+            </div>
+          </div>
+          <p id="psdBinReadout" class="hint bin-readout">滑過或點選長條可檢視單一分箱細項。</p>
+          <div class="plot psd-plot">
+            <canvas id="psdChart" aria-label="Particle size distribution across model bins"></canvas>
+          </div>
+          <p id="psdAxisCaption" class="hint axis-caption">Model bin intervals (mm, equal-width categorical bars; bar height = bin share %)</p>
+        </article>
+        <div class="table-wrap">
+          <table id="psdTable">
+            <thead>
+              <tr>
+                <th>粒徑區間 (mm)</th>
+                <th>顆粒數</th>
+                <th>數量占比</th>
+                <th>體積占比</th>
+                <th>狀態</th>
+              </tr>
+            </thead>
+            <tbody id="psdTableBody"></tbody>
+          </table>
+        </div>
+        <div class="psd-notes">
+          <p id="psdPopulationNote"></p>
+          <p class="hint">模型分箱界線為 0.075–3.00 mm（共 9 桶不等寬區間）。長條圖以等寬類別條呈現各桶占比，避免寬區間以柱寬造成面積誤導；標示「偵測下限截斷」代表該桶下緣低於影像偵測下限，並非實際無細粉。</p>
+        </div>
+      </section>
+    </div>
+
+    <div id="psdPhotoPane" hidden>
+      <section id="photoPanel">
+        <div class="row photo-toolbar">
+          <div class="metric-toggle" role="group" aria-label="影像圖層">
+            <button type="button" id="photoViewOrig" aria-pressed="true" disabled>原圖</button>
+            <button type="button" id="photoViewThr" aria-pressed="false" disabled>閾值預覽</button>
+            <button type="button" id="photoViewOutlines" aria-pressed="false" disabled>偵測結果</button>
+          </div>
+          <div class="photo-zoom-group">
+            <button type="button" id="photoToolPan" aria-pressed="true" disabled>移動</button>
+            <button type="button" id="photoZoomOut" aria-label="縮小" disabled>−</button>
+            <span id="photoZoomLabel">100%</span>
+            <button type="button" id="photoZoomIn" aria-label="放大" disabled>＋</button>
+            <button type="button" id="photoZoomFit" disabled>適合</button>
+            <button type="button" id="photoZoom100" disabled>1:1</button>
+          </div>
+        </div>
+        <div id="photoMetrics">
+          <div class="metric">原圖解析度<strong id="photoMetricDim">—</strong></div>
+          <div class="metric">比例尺 (px/mm)<strong id="photoMetricScale">—</strong></div>
+          <div class="metric">閾值覆蓋<strong id="photoMetricThr">—</strong></div>
+          <div class="metric">有效顆粒數<strong id="photoMetricCount">—</strong></div>
+          <div class="metric">總面積 (px²)<strong id="photoMetricArea">—</strong></div>
+        </div>
+        <div class="photo-stage">
+          <canvas id="photoCanvas" tabindex="0" aria-label="Particle photo analysis workspace"></canvas>
+        </div>
+        <div class="row photo-stage-foot">
+          <p id="photoCursorInfo" class="hint">上傳照片後可滾輪縮放、拖曳平移，縮放不會改變原始像素量測。</p>
+          <p class="hint">Red: Threshold / Outlines · Blue: Centers · Gold: Scale / ROI</p>
+        </div>
+      </section>
+    </div>
   </main>
 </body>
 </html>

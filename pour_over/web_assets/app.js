@@ -7,7 +7,12 @@ const track = byId("timeline");
 const selectors = byId("pours");
 const fields = ["start", "amount", "duration"];
 const horizon = 180;
+const MAX_PSD_BYTES = 4 * 1024 * 1024;
+const MAX_PHOTO_BYTES = 16 * 1024 * 1024;
 const percent = seconds => `${100 * seconds / horizon}%`;
+const tabOrder = ["brew", "psd"];
+let activeTab = "brew";
+let psdSubMode = "csv";
 let baseline;
 let current;
 let pours = [];
@@ -16,6 +21,37 @@ let timer;
 let pending;
 let revision = 0;
 let drag;
+// 粒徑分析狀態只存在本分頁記憶體中，避免跨分頁或伺服器共用狀態。
+let baselinePsd = null;
+let previewPsd = null;
+let appliedPsd = null;
+let shownPsd = null;
+let psdShareMode = "volume";
+let psdSelectedBin = -1;
+let psdPending = null;
+let psdPendingFromPhoto = false;
+let psdRevision = 0;
+// 照片分析狀態（純當次頁籤記憶體，儲存原始像素座標，與顯示縮放完全分離）。
+let photoState = null;       // {base64, mime, name, width, height, imgEl}
+let photoThresholdRes = null;
+let photoThresholdImg = null;
+let photoDetection = null;
+let photoOutlinesImg = null;
+let photoExcluded = new Set();
+let photoRefLine = null;     // [{x, y}, {x, y}] in original image pixels
+let photoRefDraft = null;    // first point while drawing
+let photoRoi = null;         // [[x, y], ...] confirmed closed vertices
+let photoRoiDraft = [];      // vertices while drawing ROI
+let photoTool = "pan";       // "pan" | "ref" | "roi" | "erase"
+let photoViewMode = "original"; // "original" | "threshold" | "outlines"
+let photoZoom = 1;
+let photoPanX = 0;
+let photoPanY = 0;
+let photoDrag = null;
+let photoCursorImg = null;
+let photoPending = null;
+let photoRevision = 0;
+let photoSourceVersion = 0;
 
 function validate({temperature, pours}) {
   if (!(temperature >= 60 && temperature <= 100)) {
@@ -57,8 +93,20 @@ function recipe() {
   return {temperature: temp.valueAsNumber, pours};
 }
 
+function isBaselineRecipe() {
+  if (!baseline) return false;
+  if (temp.valueAsNumber !== baseline.temperature || pours.length !== baseline.pours.length) return false;
+  return pours.every((row, i) => row.every((val, j) => val === baseline.pours[i][j]));
+}
+
 function report(message, error = true) {
   const status = byId("status");
+  status.textContent = message;
+  status.classList.toggle("error", error);
+}
+
+function reportPsd(message, error = false) {
+  const status = byId("psdStatus");
   status.textContent = message;
   status.classList.toggle("error", error);
 }
@@ -74,6 +122,68 @@ function cancelRequest() {
 function cancel() {
   cancelRequest();
   drag = null;
+}
+
+function cancelPsdRequest() {
+  psdRevision++;
+  psdPending?.abort();
+  psdPending = null;
+  psdPendingFromPhoto = false;
+}
+
+function invalidatePhotoDerivedPsd(reason = null) {
+  photoSourceVersion++;
+  // 僅取消由照片觸發的未完成轉入與待套用預覽；保留獨立 CSV 與已明確套用至沖煮的樣本。
+  if (psdPendingFromPhoto) {
+    cancelPsdRequest();
+  }
+  if (previewPsd && previewPsd.photoVersion != null) {
+    previewPsd = baselinePsd;
+    psdSelectedBin = -1;
+    renderPsdView();
+    reportPsd(reason || "照片資料已變更，先前的照片粒徑預覽已失效，請重新「轉進粒徑分析」。", false);
+  }
+}
+
+function switchTab(name, moveFocus = false) {
+  activeTab = name;
+  for (const key of tabOrder) {
+    const active = key === name;
+    const tab = byId(`tab-${key}`);
+    tab.setAttribute("aria-selected", String(active));
+    tab.setAttribute("tabindex", active ? "0" : "-1");
+    byId(`panel-${key}`).hidden = !active;
+    if (active && moveFocus) tab.focus?.();
+  }
+  if (name === "brew") draw();
+  else if (psdSubMode === "photo") drawPhotoCanvas();
+  else drawPsd();
+}
+
+function switchPsdMode(mode) {
+  psdSubMode = mode;
+  const isPhoto = mode === "photo";
+  byId("psdSubCsv").setAttribute("aria-pressed", String(!isPhoto));
+  byId("psdSubPhoto").setAttribute("aria-pressed", String(isPhoto));
+  byId("psdCsvControls").hidden = isPhoto;
+  byId("psdCsvPane").hidden = isPhoto;
+  byId("psdPhotoControls").hidden = !isPhoto;
+  byId("psdPhotoPane").hidden = !isPhoto;
+  if (isPhoto) drawPhotoCanvas();
+  else drawPsd();
+}
+
+function handleTabKey(event, currentKey) {
+  const index = tabOrder.indexOf(currentKey);
+  let target = null;
+  if (event.key === "ArrowRight") target = tabOrder[(index + 1) % tabOrder.length];
+  else if (event.key === "ArrowLeft") target = tabOrder[(index - 1 + tabOrder.length) % tabOrder.length];
+  else if (event.key === "Home") target = tabOrder[0];
+  else if (event.key === "End") target = tabOrder[tabOrder.length - 1];
+  if (target) {
+    event.preventDefault();
+    switchTab(target, true);
+  }
 }
 
 function select(index) {
@@ -148,7 +258,7 @@ function prepare() {
   const error = renderEditor();
   byId("resultState").textContent = error ? "上次結果 · 輸入錯誤" : "上次結果 · 計算中";
   if (error) report(error.message);
-  else report("準備分段等速模擬…", false);
+  else report(appliedPsd ? "準備自訂粒徑分段模擬…" : "準備分段等速模擬…", false);
   return !error;
 }
 
@@ -214,16 +324,30 @@ function finishDrag(event) {
   edited();
 }
 
-function reset() {
+function reset(cancelMedia = false) {
   cancel();
-  if (!baseline) return simulate();
+  if (cancelMedia) {
+    cancelPsdRequest();
+    const hadPhotoPending = Boolean(photoPending);
+    cancelPhotoRequest();
+    if (hadPhotoPending) reportPhoto("已取消進行中的照片分析。", false);
+  }
+  appliedPsd = null;
+  if (!baseline) {
+    renderPsdView();
+    return simulate();
+  }
   temp.value = slider.value = baseline.temperature;
   pours = baseline.pours.map(row => [...row]);
   makeButtons();
   select(0);
   points.checked = true;
   cursor.value = 0;
-  show(baseline);
+  show(baseline, null);
+  renderPsdView();
+  if (previewPsd && !previewPsd.is_baseline) {
+    reportPsd(`已重置為基準粒徑；目前檢視 ${previewPsd.source}（尚未套用至沖煮）。`, false);
+  }
 }
 
 async function simulate(data) {
@@ -232,23 +356,36 @@ async function simulate(data) {
   const request = new AbortController();
   pending = request;
   const options = {signal: request.signal};
+  const psdSnapshot = data ? appliedPsd : null;
+  let endpoint = "/baseline";
   if (data) {
     options.method = "POST";
     options.headers = {"Content-Type": "application/json"};
-    options.body = JSON.stringify(data);
-    report("正在模擬分段等速注水…", false);
+    if (psdSnapshot) {
+      endpoint = "/simulate-psd";
+      options.body = JSON.stringify({
+        temperature: data.temperature,
+        pours: data.pours,
+        csv: psdSnapshot.csvText,
+      });
+      report(`正在以 ${psdSnapshot.source} 粒徑模擬分段注水…`, false);
+    } else {
+      endpoint = "/simulate";
+      options.body = JSON.stringify(data);
+      report("正在模擬分段等速注水…", false);
+    }
   } else {
     report("載入影片基準中…", false);
   }
   try {
-    const response = await fetch(data ? "/simulate" : "/baseline", options);
+    const response = await fetch(endpoint, options);
     const result = await response.json();
     if (id !== revision) return;
     if (!response.ok) {
       if (data) byId("resultState").textContent = "上次結果 · 模擬失敗";
       report(result.error);
     } else if (data) {
-      show(result);
+      show(result, psdSnapshot);
     } else {
       baseline = result;
       byId("inputs").disabled = false;
@@ -264,17 +401,25 @@ async function simulate(data) {
   }
 }
 
-function show(data) {
+function show(data, psdUsed = null) {
   current = data;
+  shownPsd = data.measured ? null : psdUsed;
   const {measured, volume_time, temp_time} = data;
   byId("results").hidden = false;
   byId("plots").hidden = false;
   byId("resultState").textContent = "";
-  byId("mode").textContent = measured ? "影片基準 · 逐秒重播" : "自訂情境 · 分段等速注水";
+  byId("mode").textContent = measured
+    ? "影片基準 · 逐秒重播"
+    : (shownPsd ? "自訂情境 · 分段等速注水 · 自訂粒徑" : "自訂情境 · 分段等速注水");
   byId("overlay").hidden = !measured;
   byId("switch").hidden = !measured;
   byId("simulate").textContent = measured ? "模擬分段注水" : "重新模擬";
-  report(measured ? "重播完整逐秒注水曲線。" : "已套用分段注水與水溫。", false);
+  report(
+    measured
+      ? "重播完整逐秒注水曲線。"
+      : (shownPsd ? `已套用 ${shownPsd.source} 粒徑與目前注水設定。` : "已套用分段注水與水溫。"),
+    false,
+  );
   const metrics = [
     ["停流", "stop", "s", 1], ["杯量", "volume", "mL", 2],
     ["杯溫", "cup_temp", "°C", 1], ["TDS", "tds", "g/L", 2], ["萃取率", "ey", "%", 2],
@@ -307,6 +452,11 @@ function show(data) {
     notice = "180 秒內未停流，暫不顯示 TDS。";
   }
   byId("notice").textContent = notice;
+  const disclosure = byId("psdDisclosure");
+  disclosure.hidden = !shownPsd;
+  disclosure.textContent = shownPsd
+    ? `已套用自訂粒徑（${shownPsd.source}，d32 ${shownPsd.d32_mm.toFixed(3)} mm · Dv50 ${shownPsd.dv50_mm.toFixed(3)} mm）：固定 Kinu 29 基準校準之滲透率 k 與曲折度 tau_tort，僅依新粒徑更新分箱與堵塞先驗 k_beta；屬未校準探索情境。`
+    : "";
   byId("readings").textContent = timing + (data.tds === null ? ""
     : `模擬 TDS 以出口累積溶質除以延遲後的模擬杯量 ${data.volume.toFixed(2)} mL 估算。`);
   byId("calibration").textContent = measured
@@ -315,6 +465,9 @@ function show(data) {
   byId("notes").textContent = measured
     ? "時間帶以分段等速近似注水。虛線標示注水起點，圓點為有效量測，壺溫僅顯示通過篩選的讀值。曲線延伸至 180 秒。"
     : "虛線標示注水起點。以液位趨穩判定停流。";
+  byId("scopeNote").textContent = shownPsd
+    ? `粉量與器具固定；滲透率 k 與曲折度 tau_tort 固定為 Kinu 29 基準校準值，僅套用自訂粒徑（${shownPsd.source}）。屬未校準探索情境，跨配方預測尚待實驗驗證。`
+    : "粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。";
   draw();
   readTime(cursor.valueAsNumber);
 }
@@ -342,7 +495,8 @@ function chart(id, keys) {
   const canvas = byId(id);
   const ctx = canvas.getContext("2d");
   const {width, height} = canvas.getBoundingClientRect();
-  const ratio = window.devicePixelRatio;
+  if (!(width > 0 && height > 0)) return;
+  const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
   ctx.scale(ratio, ratio);
@@ -395,6 +549,460 @@ function chart(id, keys) {
   }
 }
 
+// ── 粒徑分析頁與沖煮頁粒徑預覽 ────────────────────────────────────────────
+
+function formatBinRange(bin) {
+  const fmt = v => (v < 0.2 ? v.toFixed(3) : v < 1 ? v.toFixed(2) : v.toFixed(1));
+  return `${fmt(bin.d_lo_mm)}–${fmt(bin.d_hi_mm)}`;
+}
+
+function renderBrewPsdCard() {
+  const active = appliedPsd ?? baselinePsd;
+  const badge = byId("brewPsdBadge");
+  badge.textContent = appliedPsd ? "已套用" : "基準";
+  badge.classList.toggle("custom", Boolean(appliedPsd));
+  byId("revertBrewPsd").hidden = !appliedPsd;
+  if (!active) return;
+  byId("brewPsdSource").textContent = active.source;
+  byId("brewPsdMeta").textContent =
+    `d32 ${active.d32_mm.toFixed(3)} mm · Dv50 ${active.dv50_mm.toFixed(3)} mm · ${active.particle_count.toLocaleString()} 顆`;
+  const maxFrac = Math.max(...active.bins.map(b => b.volume_fraction), 0.01);
+  const bars = active.bins.map(bin => {
+    const bar = document.createElement("span");
+    const heightPct = bin.particle_count > 0 ? Math.max(8, Math.round(100 * bin.volume_fraction / maxFrac)) : 7;
+    bar.style.height = `${heightPct}%`;
+    bar.classList.toggle("empty", bin.particle_count === 0);
+    bar.classList.toggle("censored", Boolean(bin.censored));
+    bar.title = `${formatBinRange(bin)} mm · 體積 ${(bin.volume_fraction * 100).toFixed(1)}%`;
+    return bar;
+  });
+  byId("brewPsdBars").replaceChildren(...bars);
+}
+
+function syncPsdApplyControls() {
+  const applyBtn = byId("applyPsd");
+  const applyNote = byId("psdApplyNote");
+  const stateTag = byId("psdApplyState");
+  const revertBtn = byId("revertPsd");
+  const useBaseBtn = byId("psdUseBaseline");
+  const isCustomPreview = Boolean(previewPsd && !previewPsd.is_baseline && previewPsd.csvText);
+  const readyForBrew = Boolean(baseline && pours.length > 0);
+  const isSameApplied = Boolean(appliedPsd && previewPsd && appliedPsd.csvText === previewPsd.csvText);
+  applyBtn.disabled = !(isCustomPreview && readyForBrew);
+  applyBtn.textContent = isSameApplied ? "重新套用至沖煮" : "套用至沖煮";
+  applyNote.textContent = isCustomPreview && !readyForBrew
+    ? "等待影片基準載入完成後即可套用至沖煮。"
+    : "僅在按下「套用至沖煮」後，才會以目前粒徑搭配現有水溫與注水設定進行分段模擬。";
+  revertBtn.hidden = !appliedPsd;
+  useBaseBtn.hidden = !baselinePsd || !isCustomPreview;
+  stateTag.textContent = appliedPsd ? `已套用 · ${appliedPsd.source}` : "使用基準";
+  stateTag.classList.toggle("custom", Boolean(appliedPsd));
+}
+
+function selectPsdBin(index) {
+  psdSelectedBin = index;
+  const rows = byId("psdTableBody").children;
+  for (let i = 0; i < rows.length; i++) {
+    rows[i].classList.toggle("active", i === index);
+  }
+  renderPsdReadout();
+  drawPsd();
+}
+
+function renderPsdReadout() {
+  const readout = byId("psdBinReadout");
+  if (!previewPsd || psdSelectedBin < 0 || psdSelectedBin >= previewPsd.bins.length) {
+    readout.textContent = "滑過或點選長條可檢視單一分箱細項。";
+    return;
+  }
+  const bin = previewPsd.bins[psdSelectedBin];
+  const flags = [];
+  if (bin.particle_count === 0) flags.push("空桶");
+  if (bin.censored) flags.push("偵測下限截斷");
+  const suffix = flags.length ? ` · ${flags.join(" · ")}` : "";
+  readout.textContent = `B${psdSelectedBin + 1}（${formatBinRange(bin)} mm）：${bin.particle_count.toLocaleString()} 顆 · 數量 ${(bin.num_fraction * 100).toFixed(2)}% · 體積 ${(bin.volume_fraction * 100).toFixed(2)}%${suffix}`;
+}
+
+function renderPsdView() {
+  renderBrewPsdCard();
+  syncPsdApplyControls();
+  if (!previewPsd) {
+    byId("psdSourceLine").textContent = "尚無有效粒徑預覽";
+    byId("psdMetrics").replaceChildren();
+    byId("psdTableBody").replaceChildren();
+    byId("psdPopulationNote").textContent = "";
+    byId("psdBinReadout").textContent = "尚無有效粒徑預覽。";
+    drawPsd();
+    return;
+  }
+  const data = previewPsd;
+  const outCount = data.below_range_count + data.above_range_count;
+  const appliedSuffix = appliedPsd && appliedPsd.csvText === data.csvText ? "（已套用至沖煮）" : (data.is_baseline ? "" : "（尚未套用至沖煮）");
+  byId("psdSourceLine").textContent = `${data.source}${appliedSuffix}`;
+
+  const metricSpecs = [
+    ["總顆粒數", data.particle_count.toLocaleString(), `分箱內 ${data.in_range_count.toLocaleString()} · 區間外 ${outCount.toLocaleString()}`],
+    ["Sauter d32 (mm)", data.d32_mm.toFixed(3), `${Math.round(data.d32_mm * 1000)} μm`],
+    ["Dv50 (mm)", data.dv50_mm.toFixed(3), `${Math.round(data.dv50_mm * 1000)} μm`],
+    ["比例尺 (px/mm)", data.pixel_scale_px_per_mm.toFixed(2), `${data.um_per_px.toFixed(1)} μm/px`],
+    ["偵測下限 (μm)", (data.detection_floor_mm * 1000).toFixed(1), `${data.detection_floor_mm.toFixed(4)} mm`],
+  ];
+  const metricNodes = metricSpecs.map(([label, main, sub]) => {
+    const node = document.createElement("div");
+    node.className = "metric";
+    node.textContent = label;
+    const strong = document.createElement("strong");
+    strong.textContent = main;
+    const small = document.createElement("small");
+    small.textContent = sub;
+    node.append(strong);
+    node.append(small);
+    return node;
+  });
+  byId("psdMetrics").replaceChildren(...metricNodes);
+
+  byId("psdModeVol").setAttribute("aria-pressed", String(psdShareMode === "volume"));
+  byId("psdModeNum").setAttribute("aria-pressed", String(psdShareMode === "number"));
+  byId("psdChartTitle").textContent = psdShareMode === "volume"
+    ? "Particle Size Distribution — Volume Share (%)"
+    : "Particle Size Distribution — Number Share (%)";
+
+  const rows = data.bins.map((bin, idx) => {
+    const tr = document.createElement("tr");
+    tr.classList.toggle("empty-bin", bin.particle_count === 0);
+    tr.classList.toggle("active", idx === psdSelectedBin);
+    const flags = [];
+    if (bin.particle_count === 0) flags.push("空桶");
+    if (bin.censored) flags.push("偵測下限截斷");
+    const statusText = flags.length ? flags.join(" · ") : "正常";
+    const cells = [
+      `B${idx + 1} · ${formatBinRange(bin)}`,
+      bin.particle_count.toLocaleString(),
+      `${(bin.num_fraction * 100).toFixed(2)}%`,
+      `${(bin.volume_fraction * 100).toFixed(2)}%`,
+      statusText,
+    ];
+    cells.forEach((text, colIdx) => {
+      const td = document.createElement("td");
+      if (colIdx === 4) {
+        const pill = document.createElement("span");
+        pill.className = bin.censored ? "status-pill censored" : "status-pill";
+        pill.textContent = text;
+        td.textContent = text;
+        td.replaceChildren(pill);
+        // 保留 td.textContent 在精簡測試環境下可讀：若為真實 DOM pill 已提供 textContent。
+        if (!("innerHTML" in td)) td.textContent = text;
+      } else {
+        td.textContent = text;
+      }
+      tr.append(td);
+    });
+    tr.setAttribute("tabindex", "0");
+    tr.onmouseenter = () => selectPsdBin(idx);
+    tr.onclick = () => selectPsdBin(idx);
+    tr.onkeydown = event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectPsdBin(idx);
+      }
+    };
+    return tr;
+  });
+  byId("psdTableBody").replaceChildren(...rows);
+
+  const loEdge = data.bin_edges_mm[0].toFixed(3);
+  const hiEdge = data.bin_edges_mm[data.bin_edges_mm.length - 1].toFixed(2);
+  byId("psdPopulationNote").textContent =
+    `母體差異：上方摘要指標（總顆粒數 ${data.particle_count.toLocaleString()} 顆、d32、Dv50）以全部偵測顆粒計算；模型分箱與分布占比僅以落入 ${loEdge}–${hiEdge} mm 區間內的 ${data.in_range_count.toLocaleString()} 顆正規化（低於 ${loEdge} mm 共 ${data.below_range_count.toLocaleString()} 顆，大於等於 ${hiEdge} mm 共 ${data.above_range_count.toLocaleString()} 顆）。`;
+  renderPsdReadout();
+  drawPsd();
+}
+
+function drawPsd() {
+  const canvas = byId("psdChart");
+  const ctx = canvas.getContext("2d");
+  const {width, height} = canvas.getBoundingClientRect();
+  if (!(width > 0 && height > 0)) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  ctx.scale(ratio, ratio);
+  if (!previewPsd) {
+    ctx.clearRect(0, 0, width, height);
+    return;
+  }
+
+  const bins = previewPsd.bins;
+  const values = bins.map(b => 100 * (psdShareMode === "volume" ? b.volume_fraction : b.num_fraction));
+  const maxVal = Math.max(...values, 10);
+  const step = maxVal <= 25 ? 5 : maxVal <= 50 ? 10 : 20;
+  const ceil = Math.ceil(maxVal / step) * step;
+  const left = 40, right = width - 12, top = 20;
+  const plotW = right - left;
+  const slotW = plotW / bins.length;
+  // 窄螢幕（如 390px 手機）改顯示簡潔 B1–B9 刻度，並保留下方明細表與點擊區間讀值。
+  const compact = slotW < 46;
+  const bottom = height - (compact ? 26 : 42);
+  const plotH = bottom - top;
+  const barW = Math.max(10, Math.min(slotW * 0.68, 56));
+  const y = v => bottom - (v / ceil) * plotH;
+  byId("psdAxisCaption").textContent = compact
+    ? "Model bins B1–B9 (equal-width bars; tap a bar or see table below for mm ranges)"
+    : "Model bin intervals (mm, equal-width categorical bars; bar height = bin share %)";
+
+  ctx.font = "11px system-ui";
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#556963";
+  ctx.strokeStyle = "#e1e8e4";
+  for (let v = 0; v <= ceil; v += step) {
+    const py = y(v);
+    ctx.fillText(`${v}%`, left - 6, py + 4);
+    ctx.beginPath();
+    ctx.moveTo(left, py);
+    ctx.lineTo(right, py);
+    ctx.stroke();
+  }
+
+  bins.forEach((bin, idx) => {
+    const cx = left + (idx + 0.5) * slotW;
+    const x0 = cx - barW / 2;
+    const val = values[idx];
+    const barH = (val / ceil) * plotH;
+    const by = bottom - barH;
+
+    // 截斷桶（含空桶）以淺琥珀區帶與裁切斜線清楚標記，不讓空桶被誤讀為零細粉。
+    if (bin.censored) {
+      const rx = left + idx * slotW + 2;
+      const rw = slotW - 4;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rx, top, rw, plotH);
+      ctx.clip();
+      ctx.fillStyle = "rgba(179, 107, 35, 0.12)";
+      ctx.fillRect(rx, top, rw, plotH);
+      ctx.strokeStyle = "rgba(179, 107, 35, 0.42)";
+      ctx.lineWidth = 1;
+      for (let d = -plotH; d < rw; d += 8) {
+        ctx.beginPath();
+        ctx.moveTo(rx + d, top);
+        ctx.lineTo(rx + d + plotH, bottom);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (idx === psdSelectedBin) {
+      ctx.fillStyle = "rgba(18, 88, 79, 0.08)";
+      ctx.fillRect(left + idx * slotW + 1, top, slotW - 2, plotH);
+    }
+
+    if (bin.particle_count > 0) {
+      ctx.fillStyle = bin.censored ? "#b36b23" : "#12584f";
+      ctx.fillRect(x0, by, barW, Math.max(barH, 1.5));
+    } else {
+      ctx.strokeStyle = bin.censored ? "#b36b23" : "#9db0a8";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x0, bottom - 1);
+      ctx.lineTo(x0 + barW, bottom - 1);
+      ctx.stroke();
+    }
+
+    ctx.textAlign = "center";
+    ctx.font = compact ? "10px system-ui" : "11px system-ui";
+    ctx.fillStyle = bin.particle_count === 0 ? "#556963" : (bin.censored ? "#784610" : "#20302d");
+    const pctText = bin.particle_count === 0
+      ? "0%"
+      : (compact ? (val < 1 ? `${val.toFixed(1)}%` : `${Math.round(val)}%`) : (val < 1 ? `${val.toFixed(2)}%` : `${val.toFixed(1)}%`));
+    ctx.fillText(pctText, cx, Math.max(top - 4, by - 5));
+
+    ctx.fillStyle = "#556963";
+    if (compact) {
+      ctx.fillText(`B${idx + 1}`, cx, bottom + 15);
+    } else {
+      const rangeParts = formatBinRange(bin).split("–");
+      ctx.fillText(rangeParts[0], cx, bottom + 14);
+      ctx.fillText(`–${rangeParts[1]}`, cx, bottom + 27);
+    }
+  });
+}
+
+async function loadBaselinePsd() {
+  try {
+    const response = await fetch("/psd");
+    const result = await response.json();
+    if (!response.ok) {
+      reportPsd(result.error || "無法載入基準粒徑資料。", true);
+      return;
+    }
+    baselinePsd = result;
+    if (!previewPsd) {
+      previewPsd = result;
+      reportPsd("目前顯示 Kinu 29 4:12 基準粒徑。上傳原始顆粒 CSV 可檢視分布並決定是否套用。", false);
+    }
+    renderPsdView();
+  } catch {
+    reportPsd("無法連線取得基準粒徑資料。", true);
+  }
+}
+
+async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVersion = null) {
+  if (expectedRevision !== null && expectedRevision !== psdRevision) return;
+  if (photoVersion !== null && photoVersion !== photoSourceVersion) return;
+  if (!csvText || !csvText.trim()) {
+    reportPsd("CSV 檔案為空，請選擇 coffeegrindsize 匯出之 PSD_export_data.csv。", true);
+    return;
+  }
+  if (csvText.length > MAX_PSD_BYTES) {
+    reportPsd("檔案超過 4 MB 上限，請確認是否為有效的 PSD_export_data.csv。", true);
+    return;
+  }
+  if (expectedRevision === null) cancelPsdRequest();
+  const id = psdRevision;
+  const controller = new AbortController();
+  psdPending = controller;
+  psdPendingFromPhoto = photoVersion !== null;
+  reportPsd(`正在分析 ${filename || "CSV"}…`, false);
+  try {
+    const response = await fetch("/psd", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({csv: csvText, filename: filename || "自訂 CSV"}),
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (id !== psdRevision || (photoVersion !== null && photoVersion !== photoSourceVersion)) return;
+    if (!response.ok) {
+      reportPsd(result.error || "CSV 驗證失敗，已保留目前合法結果。", true);
+      return;
+    }
+    previewPsd = {...result, csvText, photoVersion};
+    psdSelectedBin = -1;
+    reportPsd(`已解析 ${result.source}（${result.particle_count.toLocaleString()} 顆）。按下「套用至沖煮」才會更新沖煮模擬。`, false);
+    renderPsdView();
+  } catch {
+    if (id === psdRevision) {
+      reportPsd("粒徑分析連線失敗，已保留目前結果，請重試。", true);
+    }
+  } finally {
+    if (id === psdRevision) {
+      psdPending = null;
+      psdPendingFromPhoto = false;
+    }
+  }
+}
+
+async function handlePsdFile(file) {
+  if (!file) return;
+  if (file.size === 0) {
+    reportPsd("選取的檔案為空，請選擇有效的 PSD_export_data.csv。", true);
+    return;
+  }
+  if (file.size > MAX_PSD_BYTES) {
+    reportPsd("檔案超過 4 MB 上限，請縮小檔案或確認來源。", true);
+    return;
+  }
+  // 在非同步讀檔前即遞增版本並中止舊請求，避免晚完成的舊讀檔覆蓋新樣本或基準。
+  cancelPsdRequest();
+  const id = psdRevision;
+  reportPsd(`正在讀取 ${file.name || "CSV"}…`, false);
+  try {
+    const text = await file.text();
+    if (id !== psdRevision) return;
+    await uploadPsdCsv(text, file.name, id);
+  } catch {
+    if (id === psdRevision) reportPsd("無法讀取所選檔案，請重試。", true);
+  }
+}
+
+async function applyCurrentPsd() {
+  if (!baseline || pours.length === 0) return;
+  if (!previewPsd || previewPsd.is_baseline || !previewPsd.csvText) return;
+  appliedPsd = previewPsd;
+  renderPsdView();
+  reportPsd(`已套用 ${appliedPsd.source} 至沖煮模擬。`, false);
+  switchTab("brew");
+  if (prepare()) {
+    await simulate(recipe());
+  }
+}
+
+async function revertToBaselinePsd() {
+  appliedPsd = null;
+  renderPsdView();
+  reportPsd("已退回基準粒徑（Kinu 29 4:12）。", false);
+  if (activeTab !== "brew") switchTab("brew");
+  if (baseline && isBaselineRecipe()) {
+    cancel();
+    points.checked = true;
+    show(baseline, null);
+    return;
+  }
+  if (prepare()) {
+    await simulate(recipe());
+  }
+}
+
+byId("tab-brew").onclick = () => switchTab("brew");
+byId("tab-psd").onclick = () => switchTab("psd");
+byId("tab-brew").onkeydown = event => handleTabKey(event, "brew");
+byId("tab-psd").onkeydown = event => handleTabKey(event, "psd");
+byId("openPsd").onclick = () => switchTab("psd");
+byId("revertBrewPsd").onclick = revertToBaselinePsd;
+byId("revertPsd").onclick = revertToBaselinePsd;
+byId("applyPsd").onclick = applyCurrentPsd;
+byId("psdUseBaseline").onclick = () => {
+  if (!baselinePsd) return;
+  cancelPsdRequest();
+  previewPsd = baselinePsd;
+  psdSelectedBin = -1;
+  reportPsd("目前檢視 Kinu 29 4:12 基準粒徑。", false);
+  renderPsdView();
+};
+byId("psdModeVol").onclick = () => {
+  psdShareMode = "volume";
+  renderPsdView();
+};
+byId("psdModeNum").onclick = () => {
+  psdShareMode = "number";
+  renderPsdView();
+};
+byId("psdPick").onclick = () => byId("psdFile").click?.();
+byId("psdFile").onchange = event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  handlePsdFile(file);
+};
+const dropzone = byId("psdDropzone");
+dropzone.ondragover = event => {
+  event.preventDefault();
+  dropzone.classList.toggle("dragover", true);
+};
+dropzone.ondragleave = () => dropzone.classList.toggle("dragover", false);
+dropzone.ondrop = event => {
+  event.preventDefault();
+  dropzone.classList.toggle("dragover", false);
+  const file = event.dataTransfer?.files?.[0];
+  handlePsdFile(file);
+};
+const psdCanvas = byId("psdChart");
+const inspectBin = event => {
+  if (!previewPsd) {
+    byId("psdSourceLine").textContent = "尚無有效粒徑預覽";
+    return;
+  }
+  const {left, width} = psdCanvas.getBoundingClientRect();
+  const plotLeft = left + 40;
+  const plotW = width - 52;
+  if (!(plotW > 0)) return;
+  const idx = Math.floor((event.clientX - plotLeft) / (plotW / previewPsd.bins.length));
+  if (idx >= 0 && idx < previewPsd.bins.length && idx !== psdSelectedBin) {
+    selectPsdBin(idx);
+  }
+};
+psdCanvas.onpointermove = inspectBin;
+psdCanvas.onpointerdown = inspectBin;
+
 byId("recipe").onsubmit = event => {
   event.preventDefault();
   if (prepare()) simulate(recipe());
@@ -414,7 +1022,7 @@ fields.forEach((id, index) => {
     if (id === "start") readTime(pours[selected][index]);
   };
 });
-byId("reset").onclick = reset;
+byId("reset").onclick = () => reset(true);
 byId("add").onclick = addPour;
 byId("remove").onclick = () => {
   pours.splice(selected, 1);
@@ -440,5 +1048,778 @@ for (let t = 0; t <= horizon; t += 30) {
   tick.textContent = t;
   byId("ticks").append(tick);
 }
-new ResizeObserver(draw).observe(byId("volume"));
+switchTab("brew");
+switchPsdMode("csv");
+new ResizeObserver(() => {
+  draw();
+  drawPsd();
+  drawPhotoCanvas();
+}).observe(byId("volume"));
+new ResizeObserver(drawPsd).observe(psdCanvas);
+new ResizeObserver(drawPhotoCanvas).observe(byId("photoCanvas"));
 simulate();
+loadBaselinePsd();
+
+// ── 第二階段：照片粒徑分析工作區 ──────────────────────────────────────────
+
+function reportPhoto(message, error = false) {
+  const el = byId("photoStatus");
+  el.textContent = message;
+  el.classList.toggle("error", error);
+}
+
+function photoViewParams(canvasW, canvasH) {
+  const imgW = photoState?.width ?? 1;
+  const imgH = photoState?.height ?? 1;
+  return {imgW, imgH, canvasW, canvasH, zoom: photoZoom, panX: photoPanX, panY: photoPanY};
+}
+
+function imageToCanvasCoord(imgX, imgY, view) {
+  const fit = Math.min(view.canvasW / view.imgW, view.canvasH / view.imgH);
+  const scale = fit * view.zoom;
+  const originX = (view.canvasW - view.imgW * scale) / 2 + view.panX;
+  const originY = (view.canvasH - view.imgH * scale) / 2 + view.panY;
+  return {x: originX + imgX * scale, y: originY + imgY * scale, scale, originX, originY};
+}
+
+function canvasToImageCoord(canvasX, canvasY, view) {
+  const fit = Math.min(view.canvasW / view.imgW, view.canvasH / view.imgH);
+  const scale = fit * view.zoom;
+  const originX = (view.canvasW - view.imgW * scale) / 2 + view.panX;
+  const originY = (view.canvasH - view.imgH * scale) / 2 + view.panY;
+  return {x: (canvasX - originX) / scale, y: (canvasY - originY) / scale, scale};
+}
+
+function computeScalePxPerMm(p1, p2, knownMm) {
+  if (!p1 || !p2 || !(knownMm > 0)) return NaN;
+  const pxLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  return pxLen > 0 ? pxLen / knownMm : NaN;
+}
+
+function cancelPhotoRequest() {
+  const wasBusy = Boolean(photoPending);
+  photoRevision++;
+  photoPending?.abort();
+  photoPending = null;
+  if (wasBusy) syncPhotoUi();
+}
+
+function invalidatePhotoDetection(reason = null) {
+  cancelPhotoRequest();
+  photoDetection = null;
+  photoOutlinesImg = null;
+  photoExcluded = new Set();
+  invalidatePhotoDerivedPsd();
+  if (photoViewMode === "outlines") {
+    photoViewMode = photoThresholdRes ? "threshold" : "original";
+  }
+  if (photoTool === "erase") photoTool = "pan";
+  if (reason) reportPhoto(reason, false);
+  syncPhotoUi();
+  drawPhotoCanvas();
+}
+
+function invalidatePhotoResults(reason = null) {
+  photoThresholdRes = null;
+  photoThresholdImg = null;
+  photoViewMode = "original";
+  invalidatePhotoDetection(reason);
+}
+
+function loadImageElement(dataUrl, onLoad) {
+  if (typeof Image === "undefined") return null;
+  const img = new Image();
+  img.onload = () => onLoad?.(img);
+  img.src = dataUrl;
+  return img;
+}
+
+function setLoadedPhoto({base64, mime = "image/png", name = "photo.png", width, height, imgEl = null}) {
+  cancelPhotoRequest();
+  invalidatePhotoDerivedPsd();
+  photoState = {base64, mime, name, width, height, imgEl};
+  photoRefLine = null;
+  photoRefDraft = null;
+  photoRoi = null;
+  photoRoiDraft = [];
+  photoThresholdRes = null;
+  photoThresholdImg = null;
+  photoDetection = null;
+  photoOutlinesImg = null;
+  photoExcluded = new Set();
+  photoTool = "pan";
+  photoViewMode = "original";
+  photoZoom = 1;
+  photoPanX = 0;
+  photoPanY = 0;
+  photoCursorImg = null;
+  byId("photoRefMm").value = "";
+  byId("photoPixelScale").value = "";
+  byId("photoFileMeta").textContent = `${name} · ${width} × ${height} px`;
+  reportPhoto(`已載入 ${name}（${width} × ${height} px）。請設定比例尺後執行閾值預覽或顆粒偵測。`, false);
+  syncPhotoUi();
+  drawPhotoCanvas();
+}
+
+function setPhotoRefLine(p1, p2) {
+  photoRefLine = [
+    {x: Math.max(0, Math.min(photoState?.width ?? p1.x, p1.x)), y: Math.max(0, Math.min(photoState?.height ?? p1.y, p1.y))},
+    {x: Math.max(0, Math.min(photoState?.width ?? p2.x, p2.x)), y: Math.max(0, Math.min(photoState?.height ?? p2.y, p2.y))},
+  ];
+  photoRefDraft = null;
+  applyScaleFromRefLine();
+  syncPhotoUi();
+  drawPhotoCanvas();
+}
+
+function applyScaleFromRefLine() {
+  if (!photoRefLine) return;
+  const knownMm = byId("photoRefMm").valueAsNumber;
+  const scale = computeScalePxPerMm(photoRefLine[0], photoRefLine[1], knownMm);
+  const hadActive = Boolean(photoDetection || photoPending);
+  if (Number.isFinite(scale) && scale > 0) {
+    byId("photoPixelScale").value = String(+scale.toFixed(4));
+    invalidatePhotoDetection(hadActive ? "比例尺已更新，請重新偵測顆粒。" : null);
+  } else {
+    byId("photoPixelScale").value = "";
+    invalidatePhotoDetection(hadActive ? "參考長度已清空或無效，舊偵測結果已清除，請重新設定比例尺。" : null);
+  }
+}
+
+function setPhotoRoi(pointsList) {
+  if (!pointsList || pointsList.length < 3) {
+    photoRoi = null;
+  } else {
+    photoRoi = pointsList.map(([x, y]) => [Number(x), Number(y)]);
+  }
+  photoRoiDraft = [];
+  invalidatePhotoResults(photoRoi ? `已設定 ${photoRoi.length} 點 ROI 分析區域。` : "已清除 ROI，改為分析全圖。");
+}
+
+function getPhotoAnalysisParams() {
+  const num = (id, fallback) => {
+    const v = byId(id).valueAsNumber;
+    return Number.isFinite(v) ? v : fallback;
+  };
+  return {
+    threshold: num("photoThreshold", 58.8),
+    min_surface: num("photoMinSurface", 5),
+    max_cluster_axis: num("photoMaxAxis", 100),
+    min_roundness: num("photoMinRoundness", 0),
+    quick: Boolean(byId("photoQuick").checked),
+  };
+}
+
+function getActivePhotoCsv() {
+  if (!photoDetection) return null;
+  const remaining = photoDetection.clusters.filter(c => !photoExcluded.has(c.id));
+  if (remaining.length === 0) return null;
+  const scale = photoDetection.pixel_scale;
+  const lines = ["ID,SURFACE,ROUNDNESS,SHORT_AXIS,LONG_AXIS,VOLUME,PIXEL_SCALE"];
+  remaining.forEach((c, idx) => {
+    lines.push([idx, c.surface, c.roundness, c.short_axis, c.long_axis, c.volume, scale].join(","));
+  });
+  return lines.join("\n") + "\n";
+}
+
+function erasePhotoClustersAt(imgPt, imgRadius) {
+  if (!photoDetection) return {deleted: 0};
+  const hits = photoDetection.clusters.filter(c => (
+    !photoExcluded.has(c.id) && Math.hypot(c.x - imgPt.x, c.y - imgPt.y) <= imgRadius
+  ));
+  if (hits.length === 0) return {deleted: 0};
+  const remainingAfter = photoDetection.clusters.length - photoExcluded.size - hits.length;
+  if (remainingAfter < 1) {
+    reportPhoto("無法移除全部顆粒，至少須保留 1 顆。", true);
+    return {deleted: 0};
+  }
+  hits.forEach(c => photoExcluded.add(c.id));
+  invalidatePhotoDerivedPsd("照片排除清單已變更，先前的照片粒徑預覽已失效，請重新「轉進粒徑分析」。");
+  reportPhoto(`已移除 ${hits.length} 顆誤判（目前保留 ${remainingAfter} / ${photoDetection.clusters.length} 顆）。`, false);
+  syncPhotoUi();
+  drawPhotoCanvas();
+  return {deleted: hits.length};
+}
+
+function syncPhotoUi() {
+  const hasPhoto = Boolean(photoState);
+  const hasThr = Boolean(photoThresholdRes);
+  const hasDet = Boolean(photoDetection);
+  const scaleVal = byId("photoPixelScale").valueAsNumber;
+  const validScale = Number.isFinite(scaleVal) && scaleVal > 0;
+  const busy = Boolean(photoPending);
+
+  for (const id of ["photoToolPan", "photoToolRef", "photoToolRoi", "photoZoomOut", "photoZoomIn", "photoZoomFit", "photoZoom100", "photoViewOrig"]) {
+    byId(id).disabled = !hasPhoto;
+  }
+  byId("photoViewThr").disabled = !hasThr;
+  byId("photoViewOutlines").disabled = !hasDet;
+  byId("photoCloseRoi").disabled = !(hasPhoto && photoRoiDraft.length >= 3);
+  byId("photoClearRoi").disabled = !(hasPhoto && (photoRoi || photoRoiDraft.length > 0));
+  byId("photoPreviewBtn").disabled = !hasPhoto || busy;
+  byId("photoDetectBtn").disabled = !hasPhoto || !validScale || busy;
+  byId("photoToolErase").disabled = !hasDet;
+  byId("photoEraseRadius").disabled = !hasDet;
+  byId("photoRestoreErased").hidden = !(hasDet && photoExcluded.size > 0);
+  byId("photoExportCsv").disabled = !hasDet || !getActivePhotoCsv();
+  byId("photoSendToPsd").disabled = !hasDet || !getActivePhotoCsv();
+
+  for (const [toolName, id] of [["pan", "photoToolPan"], ["ref", "photoToolRef"], ["roi", "photoToolRoi"], ["erase", "photoToolErase"]]) {
+    byId(id).setAttribute("aria-pressed", String(photoTool === toolName));
+  }
+  for (const [viewName, id] of [["original", "photoViewOrig"], ["threshold", "photoViewThr"], ["outlines", "photoViewOutlines"]]) {
+    byId(id).setAttribute("aria-pressed", String(photoViewMode === viewName));
+  }
+
+  const canvas = byId("photoCanvas");
+  canvas.classList.toggle("tool-draw", photoTool === "ref" || photoTool === "roi");
+  canvas.classList.toggle("tool-erase", photoTool === "erase");
+
+  byId("photoZoomLabel").textContent = `${Math.round(photoZoom * 100)}%`;
+  if (photoRefLine) {
+    const pxLen = Math.hypot(photoRefLine[1].x - photoRefLine[0].x, photoRefLine[1].y - photoRefLine[0].y);
+    byId("photoRefInfo").textContent = `參考線長 ${pxLen.toFixed(1)} px`;
+  } else {
+    byId("photoRefInfo").textContent = "畫線量測已知物體，或直接輸入 px/mm。";
+  }
+  byId("photoRoiInfo").textContent = photoRoiDraft.length
+    ? `繪製新區域 ${photoRoiDraft.length} 點`
+    : (photoRoi ? `已框選 ${photoRoi.length} 點` : "全圖");
+
+  byId("photoMetricDim").textContent = hasPhoto ? `${photoState.width}×${photoState.height}` : "—";
+  byId("photoMetricScale").textContent = validScale ? scaleVal.toFixed(2) : "—";
+  const thrCount = photoDetection?.thresholded_pixels ?? photoThresholdRes?.thresholded_pixels;
+  byId("photoMetricThr").textContent = thrCount != null ? `${thrCount.toLocaleString()} px` : "—";
+  if (hasDet) {
+    const activeClusters = photoDetection.clusters.filter(c => !photoExcluded.has(c.id));
+    const areaSum = activeClusters.reduce((s, c) => s + c.surface, 0);
+    byId("photoMetricCount").textContent = photoExcluded.size > 0
+      ? `${activeClusters.length} / ${photoDetection.clusters.length}`
+      : String(activeClusters.length);
+    byId("photoMetricArea").textContent = Math.round(areaSum).toLocaleString();
+  } else {
+    byId("photoMetricCount").textContent = "—";
+    byId("photoMetricArea").textContent = "—";
+  }
+}
+
+function drawPhotoCanvas() {
+  const canvas = byId("photoCanvas");
+  const ctx = canvas.getContext("2d");
+  const {width, height} = canvas.getBoundingClientRect();
+  if (!(width > 0 && height > 0)) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  ctx.scale(ratio, ratio);
+
+  ctx.fillStyle = "#eef2ef";
+  ctx.fillRect(0, 0, width, height);
+  if (!photoState) {
+    ctx.fillStyle = "#556963";
+    ctx.font = "14px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("Upload a PNG or JPEG coffee grind photo to begin", width / 2, height / 2);
+    return;
+  }
+
+  const view = photoViewParams(width, height);
+  const topLeft = imageToCanvasCoord(0, 0, view);
+  const drawW = photoState.width * topLeft.scale;
+  const drawH = photoState.height * topLeft.scale;
+
+  let displayImg = photoState.imgEl;
+  if (photoViewMode === "outlines" && photoOutlinesImg) displayImg = photoOutlinesImg;
+  else if (photoViewMode === "threshold" && photoThresholdImg) displayImg = photoThresholdImg;
+  if (displayImg) {
+    // 圖片區先以白色鋪底，使透明區域顯示與後端白色合成量測一致。
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(topLeft.originX, topLeft.originY, drawW, drawH);
+    ctx.drawImage(displayImg, topLeft.originX, topLeft.originY, drawW, drawH);
+  }
+
+  // 移除誤判顆粒：以白底原圖補丁即時覆蓋排除區域並標示淡灰刪除記號。
+  if (photoViewMode === "outlines" && photoDetection && photoExcluded.size > 0 && photoState.imgEl) {
+    const sxRatio = photoState.imgEl.naturalWidth ? photoState.imgEl.naturalWidth / photoState.width : 1;
+    const syRatio = photoState.imgEl.naturalHeight ? photoState.imgEl.naturalHeight / photoState.height : 1;
+    for (const c of photoDetection.clusters) {
+      if (!photoExcluded.has(c.id)) continue;
+      const [bx0, by0, bx1, by1] = c.bbox;
+      const px0 = Math.max(0, bx0 - 1);
+      const py0 = Math.max(0, by0 - 1);
+      const pw = Math.min(photoState.width - px0, bx1 - bx0 + 3);
+      const ph = Math.min(photoState.height - py0, by1 - by0 + 3);
+      const dst = imageToCanvasCoord(px0, py0, view);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(dst.x, dst.y, pw * topLeft.scale, ph * topLeft.scale);
+      ctx.drawImage(
+        photoState.imgEl,
+        px0 * sxRatio, py0 * syRatio, pw * sxRatio, ph * syRatio,
+        dst.x, dst.y, pw * topLeft.scale, ph * topLeft.scale,
+      );
+      const center = imageToCanvasCoord(c.x, c.y, view);
+      ctx.strokeStyle = "rgba(85, 105, 99, 0.7)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, Math.max(3, 4), 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  // 繪製 ROI 多邊形（繪製中新草稿優先顯示，未完成前保留原已確認 ROI）。
+  const isDraftingRoi = photoTool === "roi" && photoRoiDraft.length > 0;
+  const roiPts = isDraftingRoi ? photoRoiDraft : photoRoi;
+  if (roiPts && roiPts.length >= 1) {
+    ctx.strokeStyle = "#b36b23";
+    ctx.lineWidth = 2;
+    ctx.setLineDash(isDraftingRoi ? [6, 4] : []);
+    ctx.beginPath();
+    roiPts.forEach(([rx, ry], idx) => {
+      const pt = imageToCanvasCoord(rx, ry, view);
+      if (idx === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    if (!isDraftingRoi) ctx.closePath();
+    else if (photoCursorImg) {
+      const pt = imageToCanvasCoord(photoCursorImg.x, photoCursorImg.y, view);
+      ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#b36b23";
+    roiPts.forEach(([rx, ry]) => {
+      const pt = imageToCanvasCoord(rx, ry, view);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4, 0, 2 * Math.PI);
+      ctx.fill();
+    });
+  }
+
+  // 繪製比例尺參考線。
+  const refA = photoRefDraft ?? photoRefLine?.[0];
+  const refB = photoRefDraft ? photoCursorImg : photoRefLine?.[1];
+  if (refA && refB) {
+    const a = imageToCanvasCoord(refA.x, refA.y, view);
+    const b = imageToCanvasCoord(refB.x, refB.y, view);
+    ctx.strokeStyle = "#d97706";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.fillStyle = "#d97706";
+    for (const pt of [a, b]) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4.5, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+
+  // 移除誤判橡皮擦圈預覽。
+  if (photoTool === "erase" && photoCursorImg) {
+    const c = imageToCanvasCoord(photoCursorImg.x, photoCursorImg.y, view);
+    const radius = byId("photoEraseRadius").valueAsNumber || 20;
+    ctx.strokeStyle = "#973b21";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, radius, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+async function handlePhotoFile(file) {
+  if (!file) return;
+  if (file.size === 0) {
+    reportPhoto("所選照片檔為空，請重新選擇 PNG 或 JPEG。", true);
+    return;
+  }
+  if (file.size > MAX_PHOTO_BYTES) {
+    reportPhoto("照片超過 16 MB 上限，請縮小檔案後重試。", true);
+    return;
+  }
+  const lower = (file.name || "").toLowerCase();
+  const validMime = file.type === "image/png" || file.type === "image/jpeg";
+  const validExt = lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+  if (!validMime && !validExt) {
+    reportPhoto("僅支援 PNG 與 JPEG 圖片格式。", true);
+    return;
+  }
+  // 在非同步讀檔與解碼前即遞增版本，避免重置或快速換圖時被舊照片覆寫。
+  cancelPhotoRequest();
+  const id = photoRevision;
+  reportPhoto(`正在讀取 ${file.name}…`, false);
+  try {
+    const buffer = await file.arrayBuffer();
+    if (id !== photoRevision) return;
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    const base64 = btoa(binary);
+    const mime = file.type === "image/jpeg" || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg" : "image/png";
+    const dataUrl = `data:${mime};base64,${base64}`;
+    if (typeof Image === "undefined") {
+      if (id !== photoRevision) return;
+      setLoadedPhoto({base64, mime, name: file.name, width: 100, height: 100});
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      if (id !== photoRevision) return;
+      setLoadedPhoto({base64, mime, name: file.name, width: img.naturalWidth, height: img.naturalHeight, imgEl: img});
+    };
+    img.onerror = () => {
+      if (id === photoRevision) reportPhoto("無法解碼此圖片，請確認為有效的 PNG 或 JPEG 照片。", true);
+    };
+    img.src = dataUrl;
+  } catch {
+    if (id === photoRevision) reportPhoto("無法讀取照片檔，請重試。", true);
+  }
+}
+
+async function runPhotoThreshold() {
+  if (!photoState) return;
+  cancelPhotoRequest();
+  const id = photoRevision;
+  const controller = new AbortController();
+  photoPending = controller;
+  syncPhotoUi();
+  reportPhoto("正在產生閾值預覽…", false);
+  const params = getPhotoAnalysisParams();
+  try {
+    const response = await fetch("/photo/threshold", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        image_base64: photoState.base64,
+        threshold: params.threshold,
+        roi: photoRoi,
+        params,
+      }),
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (id !== photoRevision) return;
+    if (!response.ok) {
+      reportPhoto(result.error || "閾值預覽失敗。", true);
+      return;
+    }
+    photoThresholdRes = result;
+    photoThresholdImg = loadImageElement(`data:image/png;base64,${result.preview_png_base64}`, drawPhotoCanvas);
+    photoViewMode = "threshold";
+    if (result.roi_required) {
+      reportPhoto(`閾值覆蓋 ${result.thresholded_pixels.toLocaleString()} px；分析區達 ${(result.analysis_pixels / 1e6).toFixed(1)} MP，超過偵測上限，請先圈選 ROI。`, true);
+    } else if (result.exceeds_detect_workload) {
+      reportPhoto(`閾值覆蓋 ${result.thresholded_pixels.toLocaleString()} px，超過偵測上限（${result.max_detect_thresholded_pixels.toLocaleString()} px），請調低閾值或縮小 ROI。`, true);
+    } else {
+      reportPhoto(`閾值預覽完成：背景中位數 ${result.background_median.toFixed(0)}，覆蓋 ${result.thresholded_pixels.toLocaleString()} px（${result.thresholded_fraction_pct.toFixed(1)}%）。`, false);
+    }
+    syncPhotoUi();
+    drawPhotoCanvas();
+  } catch {
+    if (id === photoRevision) reportPhoto("閾值預覽連線失敗，請確認本機服務後重試。", true);
+  } finally {
+    if (id === photoRevision) {
+      photoPending = null;
+      syncPhotoUi();
+    }
+  }
+}
+
+async function runPhotoDetect() {
+  if (!photoState) return;
+  const pixelScale = byId("photoPixelScale").valueAsNumber;
+  if (!(Number.isFinite(pixelScale) && pixelScale > 0)) {
+    reportPhoto("請先畫參考線輸入實際長度，或直接填入有效的 px/mm 比例尺。", true);
+    return;
+  }
+  cancelPhotoRequest();
+  const id = photoRevision;
+  const controller = new AbortController();
+  photoPending = controller;
+  syncPhotoUi();
+  reportPhoto("正在偵測顆粒（視顆粒數量可能需要數秒，期間不阻塞沖煮模擬）…", false);
+  const params = getPhotoAnalysisParams();
+  try {
+    const response = await fetch("/photo/detect", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        image_base64: photoState.base64,
+        pixel_scale: pixelScale,
+        threshold: params.threshold,
+        roi: photoRoi,
+        params,
+      }),
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (id !== photoRevision) return;
+    if (!response.ok) {
+      reportPhoto(result.error || "顆粒偵測失敗。", true);
+      return;
+    }
+    photoDetection = result;
+    photoExcluded = new Set();
+    invalidatePhotoDerivedPsd("已完成新的顆粒偵測，請重新「轉進粒徑分析」。");
+    photoOutlinesImg = loadImageElement(`data:image/png;base64,${result.outlines_png_base64}`, drawPhotoCanvas);
+    photoViewMode = "outlines";
+    reportPhoto(`偵測完成：${result.particle_count.toLocaleString()} 顆，總面積 ${Math.round(result.surface_sum_px2).toLocaleString()} px²。可檢視並移除誤判，或直接轉進粒徑分析。`, false);
+    syncPhotoUi();
+    drawPhotoCanvas();
+  } catch {
+    if (id === photoRevision) reportPhoto("顆粒偵測連線失敗，請確認本機服務後重試。", true);
+  } finally {
+    if (id === photoRevision) {
+      photoPending = null;
+      syncPhotoUi();
+    }
+  }
+}
+
+function photoCsvFilename() {
+  const stem = (photoState?.name || "photo").replace(/\.[^.]+$/, "") || "photo";
+  return `${stem}_PSD_export_data.csv`;
+}
+
+function exportPhotoCsv() {
+  const csv = getActivePhotoCsv();
+  if (!csv) return;
+  const filename = photoCsvFilename();
+  const link = document.createElement("a");
+  if (typeof Blob !== "undefined" && typeof URL !== "undefined" && URL.createObjectURL) {
+    const url = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8"}));
+    link.href = url;
+    link.download = filename;
+    link.click?.();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } else {
+    link.href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`;
+    link.download = filename;
+    link.click?.();
+  }
+  reportPhoto(`已匯出 ${filename}。`, false);
+}
+
+async function sendPhotoToPsd() {
+  const csv = getActivePhotoCsv();
+  if (!csv) return;
+  const filename = photoCsvFilename();
+  const versionAtSend = photoSourceVersion;
+  switchPsdMode("csv");
+  await uploadPsdCsv(csv, filename, null, versionAtSend);
+}
+
+byId("psdSubCsv").onclick = () => switchPsdMode("csv");
+byId("psdSubPhoto").onclick = () => switchPsdMode("photo");
+byId("photoPick").onclick = () => byId("photoFile").click?.();
+byId("photoFile").onchange = event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  handlePhotoFile(file);
+};
+const photoDrop = byId("photoDropzone");
+photoDrop.ondragover = event => {
+  event.preventDefault();
+  photoDrop.classList.toggle("dragover", true);
+};
+photoDrop.ondragleave = () => photoDrop.classList.toggle("dragover", false);
+photoDrop.ondrop = event => {
+  event.preventDefault();
+  photoDrop.classList.toggle("dragover", false);
+  handlePhotoFile(event.dataTransfer?.files?.[0]);
+};
+
+byId("photoToolPan").onclick = () => { photoTool = "pan"; photoRefDraft = null; syncPhotoUi(); drawPhotoCanvas(); };
+byId("photoToolRef").onclick = () => {
+  photoTool = photoTool === "ref" ? "pan" : "ref";
+  photoRefDraft = null;
+  if (photoTool === "ref") reportPhoto("在圖片上依序點擊參考物的兩端點，並輸入實際長度 (mm)。", false);
+  syncPhotoUi();
+  drawPhotoCanvas();
+};
+byId("photoToolRoi").onclick = () => {
+  if (photoTool === "roi") {
+    photoTool = "pan";
+    photoRoiDraft = [];
+    reportPhoto(photoRoi ? `已取消重畫，保留原 ${photoRoi.length} 點 ROI。` : "已離開 ROI 繪製模式。", false);
+  } else {
+    photoTool = "roi";
+    photoRoiDraft = [];
+    reportPhoto("依序點擊圖片建立 ROI 多邊形頂點（至少 3 點），按「完成圈選」後套用新區域。", false);
+  }
+  syncPhotoUi();
+  drawPhotoCanvas();
+};
+byId("photoCloseRoi").onclick = () => {
+  if (photoRoiDraft.length < 3) {
+    reportPhoto("ROI 至少需要 3 個頂點。", true);
+    return;
+  }
+  photoTool = "pan";
+  setPhotoRoi(photoRoiDraft);
+};
+byId("photoClearRoi").onclick = () => {
+  photoTool = "pan";
+  setPhotoRoi(null);
+};
+byId("photoToolErase").onclick = () => {
+  if (!photoDetection) return;
+  photoTool = photoTool === "erase" ? "pan" : "erase";
+  if (photoTool === "erase") {
+    photoViewMode = "outlines";
+    reportPhoto("點選偵測圖中的誤判顆粒將其排除；可隨時按「復原全部移除」。", false);
+  }
+  syncPhotoUi();
+  drawPhotoCanvas();
+};
+byId("photoEraseRadius").oninput = () => {
+  byId("photoEraseRadiusOut").textContent = `${byId("photoEraseRadius").value} px`;
+  drawPhotoCanvas();
+};
+byId("photoRestoreErased").onclick = () => {
+  photoExcluded = new Set();
+  invalidatePhotoDerivedPsd("已復原所有移除的顆粒，請重新「轉進粒徑分析」。");
+  reportPhoto("已復原所有移除的顆粒。", false);
+  syncPhotoUi();
+  drawPhotoCanvas();
+};
+
+byId("photoViewOrig").onclick = () => { photoViewMode = "original"; syncPhotoUi(); drawPhotoCanvas(); };
+byId("photoViewThr").onclick = () => { if (photoThresholdRes) { photoViewMode = "threshold"; syncPhotoUi(); drawPhotoCanvas(); } };
+byId("photoViewOutlines").onclick = () => { if (photoDetection) { photoViewMode = "outlines"; syncPhotoUi(); drawPhotoCanvas(); } };
+
+function zoomPhoto(nextZoom) {
+  photoZoom = Math.max(0.5, Math.min(8, nextZoom));
+  syncPhotoUi();
+  drawPhotoCanvas();
+}
+byId("photoZoomOut").onclick = () => zoomPhoto(photoZoom / 1.25);
+byId("photoZoomIn").onclick = () => zoomPhoto(photoZoom * 1.25);
+byId("photoZoomFit").onclick = () => { photoZoom = 1; photoPanX = 0; photoPanY = 0; syncPhotoUi(); drawPhotoCanvas(); };
+byId("photoZoom100").onclick = () => {
+  if (!photoState) return;
+  const {width, height} = byId("photoCanvas").getBoundingClientRect();
+  const fit = Math.min(width / photoState.width, height / photoState.height);
+  photoZoom = fit > 0 ? Math.max(0.5, Math.min(8, 1 / fit)) : 1;
+  photoPanX = 0;
+  photoPanY = 0;
+  syncPhotoUi();
+  drawPhotoCanvas();
+};
+
+byId("photoRefMm").oninput = applyScaleFromRefLine;
+byId("photoPixelScale").oninput = () => {
+  const hadActive = Boolean(photoDetection || photoPending);
+  invalidatePhotoDetection(hadActive ? "比例尺已變更，請重新偵測顆粒。" : null);
+};
+byId("photoThreshold").oninput = () => {
+  byId("photoThresholdRange").value = byId("photoThreshold").value;
+  const hadActive = Boolean(photoThresholdRes || photoDetection || photoPending);
+  invalidatePhotoResults(hadActive ? "閾值已變更，舊預覽與偵測結果已清除。" : null);
+};
+byId("photoThresholdRange").oninput = () => {
+  byId("photoThreshold").value = byId("photoThresholdRange").value;
+  const hadActive = Boolean(photoThresholdRes || photoDetection || photoPending);
+  invalidatePhotoResults(hadActive ? "閾值已變更，舊預覽與偵測結果已清除。" : null);
+};
+for (const id of ["photoMinSurface", "photoMaxAxis", "photoMinRoundness", "photoQuick"]) {
+  byId(id).oninput = () => invalidatePhotoDetection(photoDetection || photoPending ? "偵測參數已變更，舊偵測結果已清除。" : null);
+  byId(id).onchange = () => invalidatePhotoDetection(photoDetection || photoPending ? "偵測參數已變更，舊偵測結果已清除。" : null);
+}
+byId("photoPreviewBtn").onclick = runPhotoThreshold;
+byId("photoDetectBtn").onclick = runPhotoDetect;
+byId("photoExportCsv").onclick = exportPhotoCsv;
+byId("photoSendToPsd").onclick = sendPhotoToPsd;
+
+const photoCanvas = byId("photoCanvas");
+photoCanvas.onwheel = event => {
+  if (!photoState) return;
+  event.preventDefault();
+  zoomPhoto(event.deltaY < 0 ? photoZoom * 1.15 : photoZoom / 1.15);
+};
+photoCanvas.onpointerdown = event => {
+  if (!photoState || event.button !== 0) return;
+  const rect = photoCanvas.getBoundingClientRect();
+  const cx = event.clientX - rect.left;
+  const cy = event.clientY - rect.top;
+  const view = photoViewParams(rect.width, rect.height);
+  const imgPt = canvasToImageCoord(cx, cy, view);
+  const clamped = {
+    x: Math.max(0, Math.min(photoState.width, imgPt.x)),
+    y: Math.max(0, Math.min(photoState.height, imgPt.y)),
+  };
+  if (photoTool === "pan") {
+    photoDrag = {id: event.pointerId, x: event.clientX, y: event.clientY, panX: photoPanX, panY: photoPanY};
+    photoCanvas.setPointerCapture?.(event.pointerId);
+  } else if (photoTool === "ref") {
+    if (!photoRefDraft) {
+      photoRefDraft = clamped;
+      reportPhoto("請點擊參考物另一端點完成參考線。", false);
+      drawPhotoCanvas();
+    } else {
+      photoTool = "pan";
+      setPhotoRefLine(photoRefDraft, clamped);
+    }
+  } else if (photoTool === "roi") {
+    photoRoiDraft.push([clamped.x, clamped.y]);
+    syncPhotoUi();
+    drawPhotoCanvas();
+  } else if (photoTool === "erase" && photoDetection) {
+    const screenRadius = byId("photoEraseRadius").valueAsNumber || 20;
+    erasePhotoClustersAt(clamped, screenRadius / imgPt.scale);
+  }
+};
+photoCanvas.onpointermove = event => {
+  if (!photoState) return;
+  const rect = photoCanvas.getBoundingClientRect();
+  const cx = event.clientX - rect.left;
+  const cy = event.clientY - rect.top;
+  const view = photoViewParams(rect.width, rect.height);
+  const imgPt = canvasToImageCoord(cx, cy, view);
+  photoCursorImg = {
+    x: Math.max(0, Math.min(photoState.width, imgPt.x)),
+    y: Math.max(0, Math.min(photoState.height, imgPt.y)),
+  };
+  byId("photoCursorInfo").textContent = `原圖像素座標 (${Math.round(photoCursorImg.x)}, ${Math.round(photoCursorImg.y)})`;
+  if (photoDrag && event.pointerId === photoDrag.id) {
+    photoPanX = photoDrag.panX + (event.clientX - photoDrag.x);
+    photoPanY = photoDrag.panY + (event.clientY - photoDrag.y);
+    drawPhotoCanvas();
+  } else if (photoTool === "ref" || photoTool === "roi" || photoTool === "erase") {
+    drawPhotoCanvas();
+  }
+};
+photoCanvas.onpointerup = photoCanvas.onpointercancel = event => {
+  if (photoDrag && event.pointerId === photoDrag.id) photoDrag = null;
+};
+photoCanvas.ondblclick = () => {
+  if (photoTool === "roi" && photoRoiDraft.length >= 3) {
+    photoTool = "pan";
+    setPhotoRoi(photoRoiDraft);
+  }
+};
+photoCanvas.onkeydown = event => {
+  if (!photoState) return;
+  if (event.key === "Escape") {
+    photoTool = "pan";
+    photoRefDraft = null;
+    photoRoiDraft = [];
+    syncPhotoUi();
+    drawPhotoCanvas();
+  } else if (event.key === "Enter" && photoTool === "roi" && photoRoiDraft.length >= 3) {
+    event.preventDefault();
+    photoTool = "pan";
+    setPhotoRoi(photoRoiDraft);
+  } else if (event.key === "Backspace" && photoTool === "roi" && photoRoiDraft.length > 0) {
+    event.preventDefault();
+    photoRoiDraft.pop();
+    syncPhotoUi();
+    drawPhotoCanvas();
+  }
+};
+syncPhotoUi();

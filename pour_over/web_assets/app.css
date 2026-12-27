@@ -17,12 +17,36 @@
 body, h1, h2, h3, p { margin: 0 }
 .wrap { width: min(1200px, 94%); margin: auto }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
-header { min-height: 78px; border-bottom: 1px solid var(--ink) }
-header p { margin-left: auto; margin-right: 15px; color: var(--muted) }
-h1 { color: var(--pine); font-size: 28px; letter-spacing: -.04em }
+header { min-height: 78px; border-bottom: 1px solid var(--ink); gap: 16px }
+header p { margin-left: auto; margin-right: 12px; color: var(--muted) }
+h1 { color: var(--pine); font-size: 28px; letter-spacing: -.04em; white-space: nowrap }
 h1 span { color: var(--ink); font-size: 18px; letter-spacing: .05em; margin-left: 4px }
 h2 { font-size: 16px }
 h3 { font-size: 14px }
+.tabs {
+  display: inline-flex;
+  border: 1px solid #b6c7bf;
+  border-radius: 3px;
+  background: white;
+  padding: 2px;
+  gap: 2px;
+}
+.tabs button {
+  border: 0;
+  background: transparent;
+  min-height: 34px;
+  padding: 4px 14px;
+  border-radius: 2px;
+  color: var(--muted);
+}
+.tabs button[aria-selected=true] {
+  background: var(--pine);
+  color: white;
+}
+.tabs button:not([aria-selected=true]):hover {
+  background: var(--mint);
+  color: var(--pine);
+}
 main {
   display: grid;
   grid-template-columns: 278px minmax(0, 1fr);
@@ -30,7 +54,7 @@ main {
   padding: 24px 0;
   align-items: start;
 }
-form { padding-right: 24px; border-right: 1px solid var(--rule) }
+form, .psd-sidebar { padding-right: 24px; border-right: 1px solid var(--rule) }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
 button, input { font: inherit; color: inherit; margin: 0; accent-color: var(--pine) }
 button, input[type=number] {
@@ -50,7 +74,7 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 #temperature { width: 76px; font-size: 18px; font-weight: 600 }
 #slider { margin-top: 6px }
 #limits { margin: 0; border: 0; padding: 0 }
-.hint, details, #status, #notice { font-size: 13px; color: var(--muted) }
+.hint, details, #status, #notice, #psdStatus { font-size: 13px; color: var(--muted) }
 .heading { border-top: 1px solid var(--rule); padding-top: 19px; margin: 20px 0 12px }
 #total, #rate { color: var(--pine); font-weight: 600; font-size: 14px }
 #pours, .fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px }
@@ -64,21 +88,89 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 .fields input { display: block; font-size: 16px; margin-top: 5px; color: var(--ink) }
 .actions { margin: 12px 0 }
 .actions button { flex: 1; padding: 4px }
-#remove { background: transparent; border-color: transparent }
+#remove, .ghost { background: transparent; border-color: transparent }
+.ghost:enabled:hover { background: var(--mint) }
+.full { width: 100%; margin-top: 8px }
 .primary { width: 100%; margin: 18px 0 10px; min-height: 44px }
-.primary:enabled:hover, #pours button[aria-pressed=true]:hover { background: #0b423b }
-#feedback { min-height: 64px }
-#status { color: var(--pine); font-weight: 600; margin-bottom: 5px }
-#status.error, #notice { color: #973b21 }
+.primary:enabled:hover,
+#pours button[aria-pressed=true]:enabled:hover,
+.tabs button[aria-selected=true]:enabled:hover,
+.subtabs button[aria-pressed=true]:enabled:hover,
+.metric-toggle button[aria-pressed=true]:enabled:hover,
+.photo-block button[aria-pressed=true]:enabled:hover,
+.photo-zoom-group button[aria-pressed=true]:enabled:hover {
+  background: #0b423b;
+  color: white;
+}
+.tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: var(--mint);
+  color: var(--pine);
+  white-space: nowrap;
+}
+.tag.custom { background: #f3e2cb; color: #784610 }
+.psd-card {
+  border-top: 1px solid var(--rule);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.psd-source-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-bars {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  align-items: end;
+  gap: 3px;
+  height: 28px;
+  margin: 8px 0 10px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--rule);
+}
+.mini-bars span {
+  display: block;
+  background: var(--pine);
+  min-height: 2px;
+  border-radius: 1px 1px 0 0;
+}
+.mini-bars span.empty { background: #dce4e0 }
+.mini-bars span.censored { background: var(--gold) }
+.psd-card-actions { gap: 6px }
+.psd-card-actions button { flex: 1; padding: 4px 8px; font-size: 13px }
+#feedback, #psdFeedback, #photoFeedback { min-height: 64px }
+#status, #psdStatus, #photoStatus { color: var(--pine); font-weight: 600; margin-bottom: 5px; font-size: 13px }
+#status.error, #notice, #psdStatus.error, #photoStatus.error { color: #973b21 }
 section { background: white; padding: 16px 22px; border-top: 2px solid var(--pine) }
 #resultState { margin-right: auto; font-size: 13px; font-weight: 600; color: #884d14 }
 #overlay { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 14px }
 #points { width: 17px; height: 17px }
-#metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 16px 0 18px; min-height: calc(39px + clamp(28px, 3.08vw, 42px)) }
+#metrics, #psdMetrics, #photoMetrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 16px 0 18px;
+  min-height: calc(39px + clamp(28px, 3.08vw, 42px));
+}
 .metric { color: var(--muted); font-size: 13px; padding-left: 15px; border-left: 1px solid var(--rule) }
 .metric:first-child { padding-left: 0; border-left: 0 }
 .metric strong { display: block; color: var(--ink); font-size: clamp(20px, 2.2vw, 30px); line-height: 1.4; font-weight: 550 }
 .metric small { font-size: 13px; color: var(--pine) }
+.disclosure {
+  font-size: 13px;
+  color: #6d3c0d;
+  background: #fdf6ec;
+  border-left: 3px solid var(--gold);
+  padding: 8px 11px;
+  margin: 0 0 12px;
+}
 .timeline-title { border-top: 1px solid var(--rule); padding: 12px 0 8px }
 #timeline, #ticks { margin: 0 var(--right) 0 var(--left); position: relative }
 #timeline { height: 36px; background: #f2f5f2; border-block: 1px solid var(--rule) }
@@ -105,7 +197,7 @@ section { background: white; padding: 16px 22px; border-top: 2px solid var(--pin
 #plots label { white-space: nowrap; min-width: 94px; color: var(--pine); font-weight: 600 }
 #cursor { flex: 1; min-width: 0 }
 article + article { margin-top: 12px }
-.legend { display: flex; gap: 18px; font-size: 13px; color: var(--muted) }
+.legend { display: flex; gap: 18px; font-size: 13px; color: var(--muted); flex-wrap: wrap }
 .legend b { color: var(--ink); font-weight: 600; display: inline-block; min-width: 5ch; text-align: right }
 .legend span::before {
   content: "";
@@ -116,10 +208,12 @@ article + article { margin-top: 12px }
   background: var(--line);
 }
 .inlet, .slurry { --line: var(--gold) }
-.outlet, .server { --line: var(--pine) }
+.outlet, .server, .psd-normal { --line: var(--pine) }
 .retention { --line: #646387 }
+.psd-censored { --line: var(--gold) }
 .plot { position: relative; margin-top: 4px; cursor: crosshair; touch-action: pan-y }
 canvas { display: block; width: 100%; height: clamp(160px, 21vh, 260px) }
+#psdChart { height: clamp(200px, 27vh, 275px); cursor: pointer }
 .guide {
   position: absolute;
   top: 10px;
@@ -133,9 +227,165 @@ details { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 12px
 summary { cursor: pointer; color: var(--pine); font-weight: 600 }
 details p { margin-top: 8px }
 #notice:not(:empty) { margin: -8px 0 12px }
+
+/* 粒徑分析頁專屬版面 */
+.dropzone {
+  margin-top: 12px;
+  padding: 18px 14px;
+  border: 1.5px dashed #9eb5ac;
+  border-radius: 3px;
+  background: white;
+  text-align: center;
+}
+.dropzone.dragover {
+  border-color: var(--pine);
+  background: var(--mint);
+}
+.drop-title { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 4px }
+#psdPick { margin-top: 12px; width: 100% }
+.psd-apply {
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.psd-apply .hint { margin-top: 6px }
+.psd-apply .primary { margin: 12px 0 6px }
+.psd-header { align-items: flex-start; gap: 12px; flex-wrap: wrap }
+.metric-toggle {
+  display: inline-flex;
+  border: 1px solid #b6c7bf;
+  border-radius: 3px;
+  background: #f8f9f7;
+  padding: 2px;
+  gap: 2px;
+}
+.metric-toggle button {
+  border: 0;
+  min-height: 32px;
+  padding: 3px 12px;
+  background: transparent;
+  color: var(--muted);
+}
+.metric-toggle button[aria-pressed=true] {
+  background: var(--pine);
+  color: white;
+}
+.psd-chart-box { border-top: 1px solid var(--rule); padding-top: 14px }
+.bin-readout { margin-top: 4px; min-height: 20px; color: var(--ink) }
+.axis-caption { margin-top: 2px; text-align: center }
+.table-wrap {
+  margin-top: 14px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  overflow-x: auto;
+}
+table { width: 100%; border-collapse: collapse; font-size: 13px }
+th, td { padding: 6px 8px; border-bottom: 1px solid #e6ece9; text-align: right; white-space: nowrap }
+th:first-child, td:first-child, th:last-child, td:last-child { text-align: left }
+th { color: var(--muted); font-weight: 600; border-bottom-color: var(--rule) }
+tbody tr:hover, tbody tr.active { background: #f2f7f4 }
+tbody tr.empty-bin td { color: var(--muted) }
+.status-pill {
+  display: inline-block;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: #eef3f0;
+  color: var(--muted);
+}
+.status-pill.censored { background: #f3e2cb; color: #784610; font-weight: 600 }
+.psd-notes {
+  border-top: 1px solid var(--rule);
+  margin-top: 14px;
+  padding-top: 12px;
+  font-size: 13px;
+}
+.psd-notes p + p { margin-top: 6px }
+
+/* 粒徑頁子模式與照片分析工作區 */
+.subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid #b6c7bf;
+  border-radius: 3px;
+  background: white;
+  padding: 2px;
+  gap: 2px;
+  margin-bottom: 14px;
+}
+.subtabs button {
+  border: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.subtabs button[aria-pressed=true] {
+  background: var(--pine);
+  color: white;
+}
+.photo-file-meta { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.photo-block {
+  border-top: 1px solid var(--rule);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.photo-block button[aria-pressed=true] {
+  background: var(--pine);
+  color: white;
+  border-color: var(--pine);
+}
+.photo-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.photo-fields label { font-size: 12px; color: var(--muted) }
+.photo-fields input[type=number] { display: block; margin-top: 4px; font-size: 14px; color: var(--ink) }
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 18px;
+  color: var(--ink) !important;
+  cursor: pointer;
+}
+#photoThreshold { width: 76px; font-size: 15px; font-weight: 600 }
+#photoThresholdRange { margin-top: 4px }
+#photoAdvanced { margin: 8px 0 0; padding-top: 6px }
+.inline-primary { width: auto; margin: 0; min-height: 38px }
+.erase-row { margin: 8px 0; gap: 6px }
+.erase-row label, .erase-row output { white-space: nowrap }
+.erase-row input[type=range] { flex: 1; min-width: 0 }
+.photo-toolbar { flex-wrap: wrap; gap: 8px }
+.photo-zoom-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap }
+.photo-zoom-group button { min-height: 34px; padding: 3px 9px; font-size: 13px }
+.photo-zoom-group button[aria-pressed=true] { background: var(--pine); color: white; border-color: var(--pine) }
+#photoZoomLabel { min-width: 44px; text-align: center; font-size: 13px; color: var(--muted) }
+.photo-stage {
+  border: 1px solid var(--rule);
+  background: #eef2ef;
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+#photoCanvas {
+  display: block;
+  width: 100%;
+  height: clamp(320px, 52vh, 540px);
+  cursor: grab;
+  touch-action: none;
+}
+#photoCanvas.tool-draw { cursor: crosshair }
+#photoCanvas.tool-erase { cursor: cell }
+.photo-stage-foot { margin-top: 8px; flex-wrap: wrap; gap: 6px }
+#photoPick { margin-top: 12px; width: 100% }
+#photoMetrics .metric strong { font-size: clamp(16px, 1.7vw, 22px) }
+
 @media (max-width: 1000px) {
   main { gap: 16px; grid-template-columns: 245px minmax(0, 1fr) }
-  form { padding-right: 15px }
+  form, .psd-sidebar { padding-right: 15px }
   section { padding: 14px }
   .metric { padding-left: 7px; font-size: 12px }
   .metric small { font-size: 11px }
@@ -143,13 +393,14 @@ details p { margin-top: 8px }
 }
 @media (max-width: 840px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 14px 0 }
-  form { border: none; padding: 0 }
-  header { min-height: 66px }
+  form, .psd-sidebar { border: none; padding: 0 }
+  header { min-height: 66px; flex-wrap: wrap; padding: 10px 0; row-gap: 8px }
+  header p { margin-left: 0; margin-right: auto }
   .water { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 15px; align-items: center }
   .water .hint { display: none }
   #slider { margin: 0 }
   #pours button span { font-size: 12px }
-  #feedback { min-height: 44px }
+  #feedback, #psdFeedback { min-height: 44px }
   .heading { margin: 8px 0; padding-top: 8px }
   .selected { margin: 8px 0 5px }
   .actions { margin: 8px 0 }
@@ -157,20 +408,23 @@ details p { margin-top: 8px }
   #dragHint { display: none }
   #timeline button { cursor: pointer }
   .metric strong { font-size: 20px }
-  #metrics { margin: 10px 0; min-height: 64px }
+  #metrics, #psdMetrics, #photoMetrics { margin: 10px 0; min-height: 64px }
   #notice:not(:empty) { margin: 0 0 10px }
   canvas { height: 185px }
+  #psdChart { height: 210px }
+  #photoCanvas { height: 300px }
 }
 @media (max-width: 580px) {
-  header { flex-wrap: wrap; gap: 0; padding: 10px 0 }
+  header { flex-wrap: wrap; gap: 6px; padding: 10px 0 }
   h1 { font-size: 23px }
   h1 span { font-size: 16px }
+  .tabs { order: 2; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr }
   header p { order: 1; flex-basis: 100%; margin: 0; font-size: 13px }
   section { padding: 12px 8px }
   #mode { font-size: 14px }
   #resultState { font-size: 12px }
   #overlay { font-size: 12px; gap: 4px }
-  #metrics { min-height: 74px }
+  #metrics, #psdMetrics { min-height: 74px }
   .metric { padding-left: 4px; font-size: 11px }
   .metric strong { font-size: 17px }
   .metric small { font-size: 11px; display: block }
@@ -180,12 +434,12 @@ details p { margin-top: 8px }
   .legend span::before { width: 9px; margin-right: 3px }
   #timeline button { font-size: 12px }
   #ticks { font-size: 11px }
-  input[type=number], #pours button, .actions button { min-height: 44px }
+  input[type=number], #pours button, .actions button, .tabs button, .metric-toggle button { min-height: 44px }
 }
 @media (max-width: 360px) {
   #pours button span { font-size: 11px }
   #mode { font-size: 12px }
   #resultState { font-size: 11px }
-  #metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
+  #metrics, #psdMetrics, #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
   .metric:nth-child(4) { border: 0; padding: 0 }
 }

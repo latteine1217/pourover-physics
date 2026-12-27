@@ -68,17 +68,24 @@ uv sync
 
 ### Local V60 simulator
 
-Run `uv run python -m pour_over.web` from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/). The Traditional Chinese interface runs locally. Press Ctrl+C in the terminal to stop the service.
+Run `uv run python -m pour_over.web` from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/). The Traditional Chinese interface runs locally with two tabs (**沖煮模擬** and **粒徑分析**). Press Ctrl+C in the terminal to stop the service.
 
-The default view replays the Kinu 29 4:12 video case with its preprocessed second-by-second input and saved calibration. The timeline approximates each pour with a constant rate. Select a segment using its volume button or timeline bar to move both plot cursors to its start and edit its settings. Selection alone leaves the replay active. On desktop, drag a segment to change its start time.
+The **沖煮模擬** tab replays the Kinu 29 4:12 video case by default with its preprocessed second-by-second input, saved calibration, and a compact preview of the active particle-size distribution. The timeline approximates each pour with a constant rate. Select a segment using its volume button or timeline bar to move both plot cursors to its start and edit its settings. Selection alone leaves the replay active. On desktop, drag a segment to change its start time.
 
-Changing the water temperature or pour schedule triggers a segmented simulation 350 ms after the last valid edit. The plots, measurements and reading notes stay on screen under **上次結果** until the new result arrives. If an input is invalid, correct the highlighted field to resume automatic updates. Select **模擬分段注水** to run the displayed schedule immediately. **重置基準** restores the exact replay and measurement overlay.
+Changing the water temperature or pour schedule triggers a segmented simulation 350 ms after the last valid edit. The plots, measurements and reading notes stay on screen under **上次結果** until the new result arrives. If an input is invalid, correct the highlighted field to resume automatic updates. Select **模擬分段注水** to run the displayed schedule immediately. **重置基準** restores the exact replay, baseline particle-size distribution, and measurement overlay.
 
 Move across either plot, touch a point or use the time slider with the arrow keys to inspect both plots at the nearest simulated time. The legends show input, cup volume, retained water, slurry temperature and server temperature. **實測點** toggles the measurement markers during replay. Expand **讀值說明** for the reading times and TDS denominators.
 
+The **粒徑分析** tab loads the Kinu 29 4:12 raw particle export by default and supports two local workflows:
+
+- **CSV 匯入**：Accepts coffeegrindsize `PSD_export_data.csv` files (drag-and-drop or file picker, up to 4 MB, processed statelessly in an isolated temporary directory). Summary metrics (`particle_count`, `d32`, `Dv50`, pixel scale, and detection floor) are computed over all detected particles, while the 9-bin distribution (`0.075–3.00 mm`) normalizes fractions over particles inside the model bin range, preserves empty bins, toggles between volume and number shares on equal-width categorical bars, and flags bins whose lower edge falls below the detection floor.
+- **照片分析**：Accepts local PNG or JPEG grind photos (up to 16 MB, validated with Pillow and processed statelessly in memory using the vendored Qt-free core from [coffeegrindsize](pour_over/coffeegrindsize/NOTICE.md)). Draw a reference line with a known physical length or enter `px/mm` directly (zoom and pan preserve original pixel coordinates), optionally select a polygon ROI for large images, preview thresholding, detect particles with the upstream default algorithm parameters, erase misdetections, export a standard raw `PSD_export_data.csv`, or send the detected particles directly into **CSV 匯入** for distribution analysis.
+
+Uploaded or photo-derived distributions stay in preview until you select **套用至沖煮**, which keeps the current water temperature and pour schedule and switches to segmented simulation with the server-verified CSV. Custom-PSD simulations rebuild the bin-resolved parameters and `k_beta` prior from the raw particles while holding the Kinu 29 calibrated permeability `k` and tortuosity `τ_tort` fixed; these runs are uncalibrated exploratory scenarios. Select **退回基準粒徑** to return to the baseline PSD while keeping custom pour edits, or **重置基準** to restore the exact video replay.
+
 The replay reads cup volume, TDS and extraction yield at the last valid volume observation (125 s) and cup temperature at 132 s. Calibration TDS uses measured cup volume. Simulated TDS estimates concentration from cumulative solute mass at the bed outlet divided by predicted cup volume after outflow lag.
 
-Custom scenarios report values at 180 s. A valid cup requires more than 2 mL and peak cup outflow above 0.05 mL/s. Below either threshold the interface omits stop time, cup temperature and TDS. If drainage is still in progress, it omits TDS because some outlet solute has yet to reach the cup. The dose, equipment and particle-size distribution stay fixed. Use these scenarios to explore the model near the reference recipe. Accuracy for new recipes requires independent validation.
+Custom scenarios report values at 180 s. A valid cup requires more than 2 mL and peak cup outflow above 0.05 mL/s. Below either threshold the interface omits stop time, cup temperature and TDS. If drainage is still in progress, it omits TDS because some outlet solute has yet to reach the cup. The dose and equipment stay fixed. Use these scenarios to explore the model near the reference recipe; accuracy for new recipes or grinds requires independent validation.
 
 ### Python API
 
