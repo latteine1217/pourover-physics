@@ -530,6 +530,7 @@ test("快速切換樣本忽略過期 PSD 回應，套用失敗時結果不混用
 
 test("照片分析子模式結構、座標換算與縮放不改變比例尺", () => {
   const html = readFileSync("pour_over/web_assets/app.html", "utf8");
+  assert.match(html, /id="psdSubBase"/);
   assert.match(html, /id="psdSubCsv"/);
   assert.match(html, /id="psdSubPhoto"/);
   assert.match(html, /id="photoCanvas"/);
@@ -718,10 +719,10 @@ test("Reviewer #1：file.text 與非同步讀圖競態、檢視基準與重置�
   await pA;
   assert.match(get("psdSourceLine").textContent, /^B\.csv（尚未套用至沖煮）$/);
 
-  // POST 等待期間按「檢視基準」，晚到回應不可覆蓋基準。
+  // POST 等待期間切到資料來源「基準」（取代舊「檢視基準」按鈕），晚到回應不可覆蓋基準。
   const pB2 = app.handlePsdFile(fileB);
   await new Promise(r => setImmediate(r));
-  get("psdUseBaseline").onclick();
+  get("psdSubBase").onclick();
   assert.match(get("psdSourceLine").textContent, /基準 · Kinu 29 4:12/);
   pendingPosts[1].resolve({ok: true, json: async () => samplePsd({source: "B.csv", is_baseline: false})});
   await pB2;
@@ -1232,11 +1233,12 @@ test("修復 #1–#4：模型採用值、排除體積占比、同配方基準比
 
   // 1) 粒徑頁維持全樣本 d32/Dv50 並標示模型採用值，套用前顯示排除體積比例與團塊提示。
   await app.uploadPsdCsv("CLUMP_CSV", "clumps_4mm.csv");
-  assert.match(get("psdMetrics").children[1].textContent, /全樣本/);
-  assert.equal(get("psdMetrics").children[1].children[0].textContent, "1.980");
-  assert.match(get("psdMetrics").children[1].children[1].textContent, /1\.069/);
-  assert.equal(get("psdMetrics").children[2].children[0].textContent, "4.000");
-  assert.match(get("psdMetrics").children[2].children[1].textContent, /1\.348/);
+  // 指標列 d32、Dv50 為主指標並置前（索引 0、1）。
+  assert.match(get("psdMetrics").children[0].textContent, /全樣本/);
+  assert.equal(get("psdMetrics").children[0].children[0].textContent, "1.980");
+  assert.match(get("psdMetrics").children[0].children[1].textContent, /1\.069/);
+  assert.equal(get("psdMetrics").children[1].children[0].textContent, "4.000");
+  assert.match(get("psdMetrics").children[1].children[1].textContent, /1\.348/);
   assert.match(get("psdRangeSummary").textContent, /62\.78%/);
   assert.match(get("psdRangeSummary").textContent, /0\.075–3\.00 mm/);
   assert.match(get("psdFloorNote").textContent, /5 px²/);
