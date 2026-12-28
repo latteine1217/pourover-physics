@@ -86,6 +86,8 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 .fields { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 .fields label { font-size: 13px; color: var(--muted) }
 .fields input { display: block; font-size: 16px; margin-top: 5px; color: var(--ink) }
+.remove-field { grid-template-columns: minmax(0, 1fr); margin-top: 4px }
+.remove-hint { margin: 4px 0 12px }
 .actions { margin: 12px 0 }
 .actions button { flex: 1; padding: 4px }
 #remove, .ghost { background: transparent; border-color: transparent }
@@ -167,6 +169,8 @@ section { background: white; padding: 16px 22px; border-top: 2px solid var(--pin
   margin: 16px 0 18px;
   min-height: calc(39px + clamp(28px, 3.08vw, 42px));
 }
+/* 移開濾杯時多一格「濾杯殘留」。 */
+#metrics.removed { grid-template-columns: repeat(6, minmax(0, 1fr)) }
 .metric { color: var(--muted); font-size: 13px; padding-left: 15px; border-left: 1px solid var(--rule) }
 .metric:first-child { padding-left: 0; border-left: 0 }
 .metric strong { display: block; color: var(--ink); font-size: clamp(20px, 2.2vw, 30px); line-height: 1.4; font-weight: 550 }
@@ -201,6 +205,17 @@ section { background: white; padding: 16px 22px; border-top: 2px solid var(--pin
 #timeline button[aria-pressed=true] { background: var(--gold); color: white; z-index: 1 }
 #timeline button:active { cursor: grabbing }
 #timeline button:focus-visible { z-index: 2 }
+/* 移開濾杯時刻：虛線標記，不攔截拖曳。 */
+#timeline.removed::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: var(--remove);
+  border-left: 2px dashed #973b21;
+  pointer-events: none;
+  z-index: 3;
+}
 #ticks { height: 26px; font-size: 12px; color: var(--muted) }
 #ticks span { position: absolute; transform: translateX(-50%); top: 3px }
 #plots > .row { font-size: 14px; gap: 15px; margin: 5px 0 10px }
@@ -450,6 +465,6 @@ tbody tr.empty-bin td { color: var(--muted) }
   #pours button span { font-size: 11px }
   #mode { font-size: 12px }
   #resultState { font-size: 11px }
-  #metrics, #psdMetrics, #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
+  #metrics, #metrics.removed, #psdMetrics, #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
   .metric:nth-child(4) { border: 0; padding: 0 }
 }

@@ -97,6 +97,64 @@ class WebTest(unittest.TestCase):
             layer, sim["t"], np.arange(181), np.ones(181, bool), protocol.last_pour_end()))
         self.assertEqual(self.request("/baseline"), before)
 
+    def test_remove_dripper_before_stop(self):
+        # CUSTOM 不移開時約 105 s 停流；90 s 移開時仍在出液。
+        full = self.request("/simulate", json.dumps(CUSTOM))
+        result = self.request("/simulate", json.dumps(dict(CUSTOM, remove_at=90)))
+        self.assertEqual(result["remove_at"], 90)
+        self.assertEqual((result["volume_time"], result["temp_time"]), (90, 90))
+        self.assertEqual(result["curve"]["time"][-1], 90)
+        self.assertLess(result["volume"], full["volume"])
+        self.assertTrue(result["valid_cup"])
+        self.assertIsNone(result["stop"])
+        self.assertGreater(result["left_in_dripper"], 0)
+        self.assertEqual(result["left_in_dripper"], result["curve"]["retention"][-1])
+        params = replace(self.state.params, T_brew=361.15)
+        sim = simulate_brew(params, PourProtocol(pours=CUSTOM["pours"]), t_end=90, **SOLVER_FINE)
+        layer = apply_outflow_lag(
+            sim, self.state.tau_lag_s, ambient_temp_C=self.case["ambient_temp_C"],
+            vessel_equivalent_ml=MEASURED_VESSEL_EQUIV_ML,
+            lambda_server_ambient=params.lambda_server_ambient,
+        )
+        self.assertEqual(result["volume"], layer["v_cup_ml"][-1])
+        self.assertEqual(result["cup_temp"], layer["T_server_C"][-1])
+        # 杯中溶質依體積對應，不含出口暫存中的溶質。
+        mass = np.interp(layer["v_cup_ml"][-1], sim["v_out_ml"], sim["M_extracted_g"])
+        self.assertIsNotNone(result["tds"])
+        self.assertAlmostEqual(result["tds"], mass / (result["volume"] * 1e-3), places=12)
+        self.assertAlmostEqual(result["ey"], mass * 100 / params.dose_g, places=12)
+        self.assertLess(mass, sim["M_extracted_g"][-1])
+
+    def test_remove_dripper_absent_or_null_unchanged(self):
+        absent = self.request("/simulate", json.dumps(CUSTOM))
+        null = self.request("/simulate", json.dumps(dict(CUSTOM, remove_at=None)))
+        self.assertEqual(null, absent)
+        self.assertIsNone(absent["remove_at"])
+        self.assertIsNone(absent["left_in_dripper"])
+        self.assertEqual((absent["volume_time"], absent["temp_time"]), (180, 180))
+        self.assertEqual(absent["curve"]["time"][-1], 180)
+
+    def test_remove_dripper_invalid(self):
+        # CUSTOM 最後一段於 80 s 結束；移開不得早於此。
+        for remove_at in (0, 0.5, 181, "90", True, [], {}, 79, 79.9):
+            with self.subTest(remove_at=remove_at):
+                result = self.request("/simulate", json.dumps(dict(CUSTOM, remove_at=remove_at)), 400)
+                self.assertIn("移開濾杯", result["error"])
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            body = json.dumps(CUSTOM)[:-1] + f',"remove_at":{literal}}}'
+            self.request("/simulate", body, 400)
+        self.assertEqual(self.request("/simulate", json.dumps(dict(CUSTOM, remove_at=80)))["remove_at"], 80)
+
+    def test_remove_dripper_float_boundary(self):
+        # 0.1 + 1.1 = 1.2000000000000002：與注水結束「相等」須接受，確實較早須拒絕。
+        pours = [[0.1, 10, 1.1]]
+        result = self.request("/simulate", json.dumps({"temperature": 92, "pours": pours, "remove_at": 1.2}))
+        self.assertEqual(result["remove_at"], 1.2)
+        self.assertEqual(result["curve"]["time"][-1], 1.2)
+        for remove_at in (1.1999, 1.2 - 1e-6):
+            with self.subTest(remove_at=remove_at):
+                self.request("/simulate", json.dumps({"temperature": 92, "pours": pours, "remove_at": remove_at}), 400)
+
     def test_truncated(self):
         for pour in ([150, 300, 30], [175, 100, 5]):
             with self.subTest(pour=pour):

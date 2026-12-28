@@ -5,8 +5,11 @@ const points = byId("points");
 const cursor = byId("cursor");
 const track = byId("timeline");
 const selectors = byId("pours");
+const removeInput = byId("removeAt");
 const fields = ["start", "amount", "duration"];
 const horizon = 180;
+// 與後端 web.REMOVE_TOL_S 一致：段落結束為浮點和，判定「不早於注水結束」需容許捨入誤差。
+const REMOVE_TOL_S = 1e-9;
 const MAX_PSD_BYTES = 4 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 16 * 1024 * 1024;
 const percent = seconds => `${100 * seconds / horizon}%`;
@@ -56,7 +59,7 @@ let photoPending = null;
 let photoRevision = 0;
 let photoSourceVersion = 0;
 
-function validate({temperature, pours}) {
+function validate({temperature, pours, remove_at = null}) {
   if (!(temperature >= 60 && temperature <= 100)) {
     return {field: "temperature", message: "水溫須為 60–100 °C。"};
   }
@@ -76,13 +79,34 @@ function validate({temperature, pours}) {
     if (total > 500) return error("amount", "使總量超過 500 mL，請減少水量。");
     end = start + duration;
   }
+  // 與後端一致：移開後注入的水不會經過粉床，因此注水不得晚於移開。
+  if (remove_at !== null) {
+    if (!(remove_at >= 1 && remove_at <= horizon)) {
+      return {field: "removeAt", message: "移開濾杯時間須為 1–180 秒。"};
+    }
+    if (remove_at < end - REMOVE_TOL_S) {
+      return {field: "removeAt", message: `移開濾杯時間不得早於最後一段注水結束（${+end.toFixed(2)} s）。`};
+    }
+  }
 }
 
-function boundedStart(pours, index, value) {
+// 空白代表不移開；非數字輸入（瀏覽器回報 badInput）視為非法值而非空白。
+function removeAt() {
+  if (removeInput.validity?.badInput) return NaN;
+  return removeInput.value === "" || removeInput.value == null ? null : removeInput.valueAsNumber;
+}
+
+// limit：段落結束上限，預設 180 s；有合法移開時間時改為移開時刻。
+function boundedStart(pours, index, value, limit = horizon) {
   const previous = pours[index - 1];
   const low = previous ? previous[0] + previous[2] : 0;
-  const high = (pours[index + 1]?.[0] ?? horizon) - pours[index][2];
+  const high = Math.min(pours[index + 1]?.[0] ?? horizon, limit) - pours[index][2];
   return Math.max(low, Math.min(high, value));
+}
+
+function dragLimit() {
+  const at = removeAt();
+  return Number.isFinite(at) && at >= 1 && at <= horizon ? at : horizon;
 }
 
 function nearest(times, time) {
@@ -93,11 +117,15 @@ function nearest(times, time) {
 }
 
 function recipe() {
-  return {temperature: temp.valueAsNumber, pours};
+  const data = {temperature: temp.valueAsNumber, pours};
+  const at = removeAt();
+  // 未移開時不帶欄位，請求與既有 API 完全相同。
+  if (at !== null) data.remove_at = at;
+  return data;
 }
 
 function isBaselineRecipe() {
-  if (!baseline) return false;
+  if (!baseline || removeAt() !== null) return false;
   if (temp.valueAsNumber !== baseline.temperature || pours.length !== baseline.pours.length) return false;
   return pours.every((row, i) => row.every((val, j) => val === baseline.pours[i][j]));
 }
@@ -284,10 +312,14 @@ function renderEditor() {
   byId("remove").disabled = pours.length === 1;
   byId("add").disabled = Boolean(error) || pours.length === 10;
   byId("simulate").disabled = Boolean(error);
-  for (const id of ["temperature", ...fields]) {
-    const invalid = error?.field === id && (id === "temperature" || error.index === selected);
+  for (const id of ["temperature", "removeAt", ...fields]) {
+    const invalid = error?.field === id && (id === "temperature" || id === "removeAt" || error.index === selected);
     byId(id).setAttribute("aria-invalid", invalid);
   }
+  const at = removeAt();
+  const marked = Number.isFinite(at) && at >= 0 && at <= horizon;
+  track.classList.toggle("removed", marked);
+  if (marked) track.style.setProperty("--remove", percent(at));
   pours.forEach(([begin, volume, length], index) => {
     const button = selectors.children[index];
     const bar = track.children[index];
@@ -346,7 +378,10 @@ function addPour() {
 function startDrag(event, index) {
   if (event.button !== 0 || !event.isPrimary) return;
   select(index);
-  if (event.pointerType !== "mouse" || !matchMedia("(min-width: 841px)").matches || validate(recipe())) return;
+  // 唯一錯誤為移開時間時仍允許拖曳，讓段落能被拖回移開時刻之前；送出前驗證不變。
+  const error = validate(recipe());
+  if (event.pointerType !== "mouse" || !matchMedia("(min-width: 841px)").matches
+      || (error && error.field !== "removeAt")) return;
   event.currentTarget.setPointerCapture(event.pointerId);
   drag = {id: event.pointerId, x: event.clientX, start: pours[index][0], index};
 }
@@ -356,7 +391,7 @@ function moveDrag(event) {
   const offset = event.clientX - drag.x;
   if (Math.abs(offset) < 3 && !drag.moved) return;
   const seconds = Math.round(offset * horizon / track.getBoundingClientRect().width);
-  const start = boundedStart(pours, drag.index, drag.start + seconds);
+  const start = boundedStart(pours, drag.index, drag.start + seconds, dragLimit());
   if (start === pours[drag.index][0]) return;
   if (!drag.moved) {
     // 拖曳期間只預覽段首，保留原本提示，避免取消時重送失敗的配方或未完成的粒徑切換。
@@ -396,6 +431,7 @@ function reset(cancelMedia = false) {
     if (hadPhotoPending) reportPhoto("已取消進行中的照片分析。", false);
   }
   appliedPsd = null;
+  removeInput.value = "";
   if (!baseline) {
     renderPsdView();
     return simulate();
@@ -436,6 +472,7 @@ async function simulate(data, {targetPsd = appliedPsd, action = null} = {}) {
         csv: psdSnapshot.csvText,
       };
       if (psdSnapshot.minSurface != null) payload.min_surface = psdSnapshot.minSurface;
+      if (data.remove_at != null) payload.remove_at = data.remove_at;
       options.body = JSON.stringify(payload);
       report(`正在以 ${psdSnapshot.source} 粒徑模擬分段注水…`, false);
     } else {
@@ -529,6 +566,12 @@ function show(data, psdUsed = null) {
   current = data;
   shownPsd = data.measured ? null : psdUsed;
   const {measured, volume_time, temp_time} = data;
+  const removed = Number.isFinite(data.remove_at);
+  // 自訂情境的讀值時刻：移開濾杯時或 180 s。
+  const readLabel = removed ? `移開濾杯時 ${volume_time} s 讀值` : `${volume_time} s 讀值`;
+  // 移開時曲線止於可能非整數的移開時刻；滑桿改為連續並以曲線終點為上限，才能選到最後一筆。
+  cursor.max = removed ? data.curve.time.at(-1) : horizon;
+  cursor.step = removed ? "any" : 1;
   byId("results").hidden = false;
   byId("plots").hidden = false;
   byId("resultState").textContent = "";
@@ -547,6 +590,7 @@ function show(data, psdUsed = null) {
   const metrics = [
     ["停流", "stop", "s", 1], ["杯量", "volume", "mL", 2],
     ["杯溫", "cup_temp", "°C", 1], ["TDS", "tds", "g/L", 2], ["萃取率", "ey", "%", 2],
+    ...(removed ? [["濾杯殘留", "left_in_dripper", "mL", 1]] : []),
   ];
   const values = metrics.map(([title, key, unit, digits]) => {
     const metric = document.createElement("div");
@@ -562,7 +606,7 @@ function show(data, psdUsed = null) {
       reading.textContent = measured[key].toFixed(digits);
       observed.append(reading);
       metric.append(observed);
-    } else if (shownPsd) {
+    } else if (shownPsd && key !== "left_in_dripper") {
       const refVal = data.baseline_comparison?.[key];
       const compare = document.createElement("small");
       compare.className = "compare";
@@ -575,14 +619,19 @@ function show(data, psdUsed = null) {
     return metric;
   });
   byId("metrics").replaceChildren(...values);
+  byId("metrics").classList.toggle("removed", removed);
   const timing = measured
     ? `杯量、TDS 與萃取率取 ${volume_time} s，杯溫取 ${temp_time} s。`
-    : `杯量、杯溫、TDS 與萃取率取 ${volume_time} s。`;
+    : (removed
+      ? `杯量、杯溫、TDS 與萃取率取移開濾杯時 ${volume_time} s；濾杯殘留 ${data.left_in_dripper.toFixed(1)} mL 未進杯。`
+      : `杯量、杯溫、TDS 與萃取率取 ${volume_time} s。`);
   let notice = "";
   if (!data.valid_cup) {
     notice = "杯量或峰值流率不足，無法判定停流、杯溫與 TDS。";
   } else if (data.stop === null) {
-    notice = "180 秒內未停流，暫不顯示 TDS。";
+    notice = removed
+      ? `移開濾杯時仍在出液，濾杯殘留 ${data.left_in_dripper.toFixed(1)} mL 不進杯。`
+      : "180 秒內未停流，暫不顯示 TDS。";
   }
   byId("notice").textContent = notice;
   const disclosure = byId("psdDisclosure");
@@ -596,20 +645,23 @@ function show(data, psdUsed = null) {
     disclosure.textContent =
       `已套用自訂粒徑（${shownPsd.source}，模型採用 d32 ${modelD32.toFixed(3)} mm · Dv50 ${modelDv50.toFixed(3)} mm · 入箱 ${shownPsd.in_range_count.toLocaleString()} / ${shownPsd.particle_count.toLocaleString()} 顆${outText}）。`
       + "固定 Kinu 29 滲透率與曲折度，重算 k_beta 與分箱會影響萃取，流速與停流時間對研磨粗細的反應受到限制，僅限未校準探索。"
-      + "切換時已由逐秒重播改為分段等速注水與 180 s 讀值，重播與分段模擬差異不可直接視為粒徑效果，請看各指標「同配方基準（相同水溫、注水與 180 s 讀值）」差值。";
+      + `切換時已由逐秒重播改為分段等速注水與 ${readLabel}，重播與分段模擬差異不可直接視為粒徑效果，請看各指標「同配方基準（相同水溫、注水與 ${readLabel}）」差值。`;
   } else {
     disclosure.textContent = "";
   }
   byId("readings").textContent = timing + (data.tds === null ? ""
-    : `模擬 TDS 以出口累積溶質除以延遲後的模擬杯量 ${data.volume.toFixed(2)} mL 估算。`);
+    : (removed
+      ? `模擬 TDS 以已流入杯中的溶質（杯量對應的床層累積出液溶質，不含出口暫存）除以模擬杯量 ${data.volume.toFixed(2)} mL 估算。`
+      : `模擬 TDS 以出口累積溶質除以延遲後的模擬杯量 ${data.volume.toFixed(2)} mL 估算。`));
   byId("calibration").textContent = measured
     ? `校準 TDS ${data.calibrated_tds.toFixed(2)} g/L，分母為實測杯量 ${measured.volume.toFixed(1)} mL。`
     : "有效杯量須大於 2 mL，峰值出流須高於 0.05 mL/s。";
   byId("notes").textContent = measured
     ? "時間帶以分段等速近似注水。虛線標示注水起點，圓點為有效量測，壺溫僅顯示通過篩選的讀值。曲線延伸至 180 秒。"
     : (shownPsd
-      ? "虛線標示注水起點。以液位趨穩判定停流。同配方基準對照採相同水溫、分段等速注水與 180 s 讀值搭配基準粒徑計算。"
-      : "虛線標示注水起點。以液位趨穩判定停流。");
+      ? `虛線標示注水起點。以液位趨穩判定停流。同配方基準對照採相同水溫、分段等速注水與 ${readLabel}搭配基準粒徑計算。`
+      : "虛線標示注水起點。以液位趨穩判定停流。")
+    + (removed ? `紅色實線標示移開濾杯（${data.remove_at} s），曲線止於此刻。` : "");
   byId("scopeNote").textContent = shownPsd
     ? `粉量與器具固定；固定 Kinu 29 滲透率與曲折度，依自訂粒徑（${shownPsd.source}）重算 k_beta 與分箱會影響萃取，流速與停流時間對研磨粗細的反應受到限制，僅限未校準探索，跨配方預測尚待實驗驗證。`
     : "粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。";
@@ -622,7 +674,7 @@ function readTime(seconds) {
   const {curve} = current;
   const index = nearest(curve.time, seconds);
   const time = curve.time[index];
-  cursor.value = Math.round(time);
+  cursor.value = Number.isFinite(current.remove_at) ? time : Math.round(time);
   byId("time").textContent = `${time.toFixed(1)} s`;
   byId("plots").style.setProperty("--cursor", percent(time));
   for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) {
@@ -675,6 +727,17 @@ function chart(id, keys) {
     ctx.stroke();
   }
   ctx.setLineDash([]);
+  if (Number.isFinite(current.remove_at)) {
+    ctx.strokeStyle = "#973b21";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x(current.remove_at), top);
+    ctx.lineTo(x(current.remove_at), bottom);
+    ctx.stroke();
+    ctx.fillStyle = "#973b21";
+    ctx.textAlign = x(current.remove_at) > right - 50 ? "right" : "left";
+    ctx.fillText("Remove", x(current.remove_at) + (ctx.textAlign === "right" ? -4 : 4), top + 10);
+  }
   ctx.lineWidth = 2;
   for (const key of keys) {
     const legend = document.querySelector("." + key);
@@ -1240,6 +1303,7 @@ temp.oninput = () => {
   slider.value = temp.value;
   edited();
 };
+removeInput.oninput = edited;
 slider.oninput = () => {
   temp.value = slider.value;
   edited();

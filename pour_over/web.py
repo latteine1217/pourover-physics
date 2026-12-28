@@ -32,6 +32,10 @@ HOST = "127.0.0.1"
 PORT = 8765
 HORIZON = 180
 MAX_BODY = 4096
+# 移開濾杯與注水結束的比較容差（s）：段落結束時間為 start + duration 的浮點和，
+# 例如 0.1 + 1.1 = 1.2000000000000002，不加容差會把「同時」誤判為早於注水結束。
+# 前端 app.js 的 REMOVE_TOL_S 須與此一致。
+REMOVE_TOL_S = 1e-9
 POST_LIMITS = {
     "/simulate": MAX_BODY,
     "/psd": MAX_PSD_BODY,
@@ -119,7 +123,9 @@ def _number(value, low, high):
 
 
 def _validate(data):
-    if not isinstance(data, dict) or data.keys() != {"temperature", "pours"}:
+    """回傳 (注水協定, 移開濾杯時間)；`remove_at` 缺省或 null 代表不移開。"""
+    if not isinstance(data, dict) or not {"temperature", "pours"} <= data.keys() <= {
+            "temperature", "pours", "remove_at"}:
         raise ValueError("請提供水溫與注水段落")
     if not _number(data["temperature"], 60, 100):
         raise ValueError("水溫須為 60–100 °C")
@@ -141,11 +147,20 @@ def _validate(data):
         end = start + duration
     if sum(row[1] for row in pours) > 500:
         raise ValueError("總注水量上限為 500 mL")
-    return PourProtocol(pours=pours)
+    remove_at = data.get("remove_at")
+    if remove_at is not None:
+        if not _number(remove_at, 1, HORIZON):
+            raise ValueError("移開濾杯時間須為 1–180 秒")
+        # 移開後倒入的水不會經過粉床，接受它只會讓結果失去意義。
+        if remove_at < end - REMOVE_TOL_S:
+            raise ValueError("移開濾杯時間不得早於最後一段注水結束")
+    return PourProtocol(pours=pours), remove_at
 
 
-def _simulate_custom_params(state, case, protocol, params):
-    sim = simulate_brew(params, protocol, t_end=HORIZON, **SOLVER_FINE)
+def _simulate_custom_params(state, case, protocol, params, remove_at=None):
+    # 移開濾杯即終止模擬：之後濾杯不在杯上，不外插移開後的狀態。
+    end = HORIZON if remove_at is None else remove_at
+    sim = simulate_brew(params, protocol, t_end=end, **SOLVER_FINE)
     layer = apply_outflow_lag(
         sim, state.tau_lag_s, ambient_temp_C=case["ambient_temp_C"],
         vessel_equivalent_ml=MEASURED_VESSEL_EQUIV_ML,
@@ -158,20 +173,32 @@ def _simulate_custom_params(state, case, protocol, params):
     q_cup = layer["q_cup_mlps"]
     valid_cup = bool(layer["v_cup_ml"][-1] > STOP_TOL_ML and q_cup.max() > OBSERVED_STOP_THRESHOLD_MLPS)
     if (valid_cup and q_cup[-1] <= OBSERVED_STOP_THRESHOLD_MLPS
-            and observed_stop_time_from_layer(layer, t, protocol) < HORIZON):
-        grid = np.arange(HORIZON + 1)
+            and observed_stop_time_from_layer(layer, t, protocol) < end):
+        # 1 s 液位格點不得超出模擬終點，否則端點外插的平台會混入終值窗。
+        grid = np.arange(int(end) + 1)
         crossing = model_level_stop_time(layer, t, grid, np.ones_like(grid, dtype=bool),
                                          protocol.last_pour_end())
-        if crossing < HORIZON:
+        if crossing < end:
             stop = crossing
-    result = _metrics(sim, layer, HORIZON, HORIZON, stop, valid_cup=valid_cup)
-    return dict(result, starts=protocol.pour_start_times())
+    result = _metrics(sim, layer, end, end, stop, valid_cup=valid_cup)
+    left_in_dripper = None
+    if remove_at is not None:
+        # 杯中溶質依體積對應：杯量 v_cup 等於床層在較早時刻的累積出液 v_out，
+        # 取該時刻的累積溶出質量。Why：出口暫存（lag τ）中的溶液隨濾杯移走，
+        # 直接取 M_extracted_g(remove_at) 會把暫存中的溶質算進杯裡；杯量已定案，
+        # 所以即使移開時仍在出液也能報告 TDS。
+        mass = float(np.interp(result["volume"], sim["v_out_ml"], sim["M_extracted_g"]))
+        result["ey"] = mass * 100 / params.dose_g
+        result["tds"] = mass / (result["volume"] * 1e-3) if valid_cup else None
+        left_in_dripper = result["curve"]["retention"][-1]
+    return dict(result, starts=protocol.pour_start_times(), remove_at=remove_at,
+                left_in_dripper=left_in_dripper)
 
 
 def _custom(state, case, data):
-    protocol = _validate(data)
+    protocol, remove_at = _validate(data)
     params = replace(state.params, T_brew=data["temperature"] + 273.15)
-    return _simulate_custom_params(state, case, protocol, params)
+    return _simulate_custom_params(state, case, protocol, params, remove_at)
 
 
 def _analyze_psd_request(data):
@@ -187,10 +214,11 @@ def _analyze_psd_request(data):
 
 def _custom_psd(state, case, data):
     required = {"temperature", "pours", "csv"}
-    allowed = {"temperature", "pours", "csv", "min_surface"}
+    allowed = {"temperature", "pours", "csv", "min_surface", "remove_at"}
     if not isinstance(data, dict) or not required <= set(data.keys()) <= allowed:
         raise ValueError("請提供水溫、注水段落與原始顆粒 CSV")
-    protocol = _validate({"temperature": data["temperature"], "pours": data["pours"]})
+    protocol, remove_at = _validate({key: data[key] for key in ("temperature", "pours", "remove_at")
+                                     if key in data})
     clean_csv = validate_psd_csv_text(data["csv"])
     min_surface = data.get("min_surface")
     with tempfile.TemporaryDirectory(prefix="v60_sim_psd_") as tmp_dir:
@@ -203,10 +231,10 @@ def _custom_psd(state, case, data):
             temperature_C=data["temperature"],
             min_surface=min_surface,
         )
-        result = _simulate_custom_params(state, case, protocol, params)
-    # 同一水溫、注水與 180 s 讀值下以基準粒徑重算對照值，避免與逐秒重播差異混淆。
+        result = _simulate_custom_params(state, case, protocol, params, remove_at)
+    # 同一水溫、注水與讀值時間（180 s 或移開濾杯時）下以基準粒徑重算對照值，避免與逐秒重播差異混淆。
     base_params = replace(state.params, T_brew=data["temperature"] + 273.15)
-    base_result = _simulate_custom_params(state, case, protocol, base_params)
+    base_result = _simulate_custom_params(state, case, protocol, base_params, remove_at)
     baseline_comparison = {
         "stop": base_result["stop"],
         "volume": base_result["volume"],

@@ -389,6 +389,26 @@ class WebPsdTest(unittest.TestCase):
             self.assertEqual(sim_psd28["baseline_comparison"][key], seg_custom[key])
         self.assertNotAlmostEqual(sim_psd28["tds"], sim_psd28["baseline_comparison"]["tds"], places=2)
 
+    def test_simulate_psd_remove_dripper_uses_same_read_time(self):
+        body = {**CUSTOM, "remove_at": 90}
+        seg = self.request("/simulate", json.dumps(body))
+        raw28 = KINU28_RAW.read_text(encoding="utf-8")
+        sim28 = self.request("/simulate-psd", json.dumps({**body, "csv": raw28}))
+        self.assertEqual(sim28["remove_at"], 90)
+        self.assertEqual((sim28["volume_time"], sim28["temp_time"]), (90, 90))
+        self.assertEqual(sim28["curve"]["time"][-1], 90)
+        self.assertGreater(sim28["left_in_dripper"], 0)
+        comp = sim28["baseline_comparison"]
+        self.assertEqual((comp["volume_time"], comp["temp_time"]), (90, 90))
+        for key in ("stop", "volume", "cup_temp", "tds", "ey"):
+            self.assertEqual(comp[key], seg[key])
+        self.request("/simulate-psd", json.dumps({**CUSTOM, "remove_at": 79, "csv": raw28}), status=400)
+        # 浮點邊界：0.1 + 1.1 的注水結束與 1.2 s 移開視為相等。
+        edge = {"temperature": 92, "pours": [[0.1, 10, 1.1]], "csv": raw28}
+        sim_edge = self.request("/simulate-psd", json.dumps({**edge, "remove_at": 1.2}))
+        self.assertEqual(sim_edge["baseline_comparison"]["volume_time"], 1.2)
+        self.request("/simulate-psd", json.dumps({**edge, "remove_at": 1.1999}), status=400)
+
     def test_min_surface_floor_override_default_assumption_and_validation(self):
         # 100 px/mm 下：min_surface = 100 px² -> 下限 112.84 μm（B1 截斷、B2 正常）；
         # 未提供 min_surface -> 預設假設 5 px² -> 下限 25.23 μm（不以樣本最小值 200 px² 代替）。

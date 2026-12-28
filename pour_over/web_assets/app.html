@@ -48,9 +48,13 @@
           <button type="button" id="add">＋ 增加一段</button>
           <button type="button" id="remove">刪除此段</button>
         </div>
+        <div class="fields remove-field">
+          <label>移開濾杯 (s)<input id="removeAt" type="number" min="1" max="180" step="any" placeholder="留空＝不移開，排水至 180 s"></label>
+        </div>
+        <p class="hint remove-hint">選填。移開時仍在濾杯內的水不進杯，杯量、杯溫、TDS 與萃取率改在移開時讀取。</p>
         <details id="limits">
           <summary>注水限制</summary>
-          <p>水溫 60–100 °C，最多 10 段，總量 ≤ 500 mL，流率 ≤ 20 mL/s。每段至少 1 秒，180 秒內注完。</p>
+          <p>水溫 60–100 °C，最多 10 段，總量 ≤ 500 mL，流率 ≤ 20 mL/s。每段至少 1 秒，180 秒內注完。移開濾杯時間選填，須為 1–180 秒且不早於最後一段注水結束。</p>
         </details>
         <div id="brewPsd" class="psd-card">
           <div class="row">

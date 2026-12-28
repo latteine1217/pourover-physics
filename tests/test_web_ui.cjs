@@ -1768,3 +1768,221 @@ test("Codex #2 & #4：基準粒徑尚未取得時重置／退回清空來源卡�
   assert.match(get("brewPsdMeta").textContent, /尚未取得/);
   assert.equal(get("brewPsdBars").children.length, 0);
 });
+
+test("移開濾杯：欄位驗證、請求帶出、非基準、重置清空、讀值文案與濾杯殘留", async () => {
+  const app = script();
+  const get = app.document.getElementById;
+  const pours = [[0, 60, 10], [45, 240, 35]];
+  const check = remove_at => app.validate({temperature: 92, pours, remove_at});
+  for (const ok of [null, 80, 100.5, 180]) assert.equal(check(ok), undefined);
+  for (const bad of [0, 0.5, 181, NaN, 79.9]) assert.equal(check(bad)?.field, "removeAt");
+  assert.match(check(79).message, /不得早於最後一段注水結束（80 s）/);
+  assert.equal(app.validate({temperature: 92, pours}), undefined);
+
+  const curve = {time: [0, 33, 90, 100]};
+  for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) curve[key] = [0, 5, 10, 55.06];
+  const removedResult = {
+    starts: [0, 33], curve, valid_cup: true, volume: 244.88, volume_time: 100, temp_time: 100,
+    stop: null, cup_temp: 72.3, tds: 10.38, ey: 12.71, remove_at: 100, left_in_dripper: 55.06,
+  };
+  app.reference = {
+    ...removedResult, temperature: 92, pours: [[0, 43, 7], [33, 60, 10]], volume_time: 125, temp_time: 132,
+    stop: 121, calibrated_tds: 11.5, remove_at: undefined, left_in_dripper: undefined,
+    measured: {volume: 250, stop: 121, cup_temp: 75, tds: 11.7, time: [33], inlet: [5]},
+  };
+  const track = get("timeline");
+  const marks = {};
+  track.classList = {toggle(name, on) { marks[name] = on; }};
+  track.style = {setProperty(key, value) { marks[key] = value; }};
+  const metricsBox = get("metrics");
+  metricsBox.classList = {toggle(name, on) { metricsBox[`class:${name}`] = on; }};
+  runInNewContext("baseline = reference; reset()", app);
+  assert.equal(app.isBaselineRecipe(), true);
+  assert.equal("remove_at" in app.recipe(), false);
+  assert.equal(marks.removed, false);
+
+  const calls = [];
+  const scheduled = [];
+  app.setTimeout = fn => scheduled.push(fn) && fn;
+  app.fetch = async (url, opts) => {
+    calls.push({url, body: JSON.parse(opts.body)});
+    return {ok: true, json: async () => (url === "/simulate-psd"
+      ? {...removedResult, psd: samplePsd({source: "kinu28.csv", is_baseline: false}),
+        baseline_comparison: {...removedResult, tds: 10.2}}
+      : removedResult)};
+  };
+
+  // 非空即切換為自訂模擬，請求帶出 remove_at。
+  get("removeAt").value = "100";
+  get("removeAt").oninput();
+  assert.equal(app.isBaselineRecipe(), false);
+  assert.equal(marks.removed, true);
+  assert.equal(marks["--remove"], `${100 * 100 / 180}%`);
+  assert.match(get("resultState").textContent, /計算中/);
+  await scheduled.at(-1)();
+  assert.equal(calls.at(-1).url, "/simulate");
+  assert.deepEqual(calls.at(-1).body, {temperature: 92, pours: [[0, 43, 7], [33, 60, 10]], remove_at: 100});
+
+  // 讀值文案、未停流提示與濾杯殘留。
+  assert.match(get("readings").textContent, /取移開濾杯時 100 s.*濾杯殘留 55\.1 mL/);
+  assert.match(get("readings").textContent, /不含出口暫存/);
+  assert.match(get("notice").textContent, /移開濾杯時仍在出液.*55\.1 mL/);
+  assert.doesNotMatch(get("notice").textContent, /180/);
+  assert.match(get("notes").textContent, /移開濾杯（100 s）/);
+  const tiles = get("metrics").children;
+  assert.equal(tiles.length, 6);
+  assert.equal(metricsBox["class:removed"], true);
+  assert.equal(tiles[5].textContent, "濾杯殘留 (mL)");
+  assert.equal(tiles[5].children[0].textContent, "55.1");
+  assert.equal(tiles[3].children[0].textContent, "10.38");
+  app.draw();
+  assert.ok(get("volume").lines.includes(38 + 100 / 180 * (772 - 14 - 38)));
+  assert.ok(get("volume").texts.includes("Remove"));
+
+  // 自訂粒徑亦帶出 remove_at，對照文案改用移開時刻；濾杯殘留不顯示同配方差值。
+  app.psdRef = {source: "kinu28.csv", csvText: "CSV28", minSurface: null};
+  runInNewContext("appliedPsd = psdRef", app);
+  await app.simulate(app.recipe());
+  assert.equal(calls.at(-1).url, "/simulate-psd");
+  assert.equal(calls.at(-1).body.remove_at, 100);
+  assert.equal(calls.at(-1).body.csv, "CSV28");
+  assert.match(get("psdDisclosure").textContent, /移開濾杯時 100 s 讀值/);
+  assert.doesNotMatch(get("psdDisclosure").textContent, /180 s/);
+  assert.equal(get("metrics").children[5].children.length, 1);
+  assert.match(get("metrics").children[3].children[1].textContent, /同配方基準 10\.20/);
+  runInNewContext("appliedPsd = null", app);
+
+  // 非法值：早於注水結束、超出範圍、非數字輸入；皆擋下且不送出。
+  const sent = calls.length;
+  for (const [value, badInput, pattern] of [["30", false, /不得早於/], ["181", false, /1–180/], ["", true, /1–180/]]) {
+    get("removeAt").value = value;
+    get("removeAt").validity = {badInput};
+    get("removeAt").oninput();
+    assert.match(get("status").textContent, pattern);
+    assert.equal(get("removeAt")["aria-invalid"], true);
+    assert.equal(get("simulate").disabled, true);
+    assert.match(get("resultState").textContent, /輸入錯誤/);
+  }
+  get("removeAt").validity = {badInput: false};
+  assert.equal(calls.length, sent);
+
+  // 注水改到移開之後也被擋下（拖曳上限仍為 180 s）。
+  get("removeAt").value = "100";
+  get("removeAt").oninput();
+  assert.equal(get("simulate").disabled, false);
+  assert.equal(app.boundedStart(app.recipe().pours, 1, 175), 170);
+  get("start").value = 95;
+  app.select(1);
+  get("start").value = 95;
+  get("start").oninput({target: get("start")});
+  assert.match(get("status").textContent, /不得早於最後一段注水結束（105 s）/);
+
+  // 重置基準清空欄位並回到重播。
+  get("reset").onclick();
+  assert.equal(get("removeAt").value, "");
+  assert.equal(app.isBaselineRecipe(), true);
+  assert.equal("remove_at" in app.recipe(), false);
+  assert.equal(marks.removed, false);
+  assert.equal(get("overlay").hidden, false);
+  assert.equal(get("metrics").children.length, 5);
+  assert.equal(metricsBox["class:removed"], false);
+  assert.match(get("readings").textContent, /125 s.*132 s/);
+});
+
+test("移開濾杯浮點邊界：小數相等可接受、確實早於結束被拒", () => {
+  const {validate} = script();
+  const check = remove_at => validate({temperature: 92, pours: [[0.1, 10, 1.1]], remove_at});
+  assert.equal(0.1 + 1.1 > 1.2, true);
+  assert.equal(check(1.2), undefined);
+  assert.equal(check(1.1999)?.field, "removeAt");
+  assert.equal(check(1.2 - 1e-6)?.field, "removeAt");
+});
+
+test("移開濾杯時拖曳夾在移開時間內，越界後仍能拖回並恢復可送出", () => {
+  const app = script();
+  const get = app.document.getElementById;
+  app.reference = {temperature: 92, pours: [[0, 43, 7], [33, 60, 10]]};
+  app.show = () => {};
+  runInNewContext("baseline = reference; reset()", app);
+  const scheduled = [];
+  app.setTimeout = fn => scheduled.push(fn) && fn;
+  app.clearTimeout = () => {};
+  // 上限：未填為 180 s；填寫後段落結束不得超過移開時間。
+  const pours = [[0, 43, 7], [33, 60, 10]];
+  assert.equal(app.boundedStart(pours, 1, 175), 170);
+  assert.equal(app.boundedStart(pours, 1, 175, 60), 50);
+  get("removeAt").value = "60";
+  get("removeAt").oninput();
+  assert.equal(get("simulate").disabled, false);
+
+  const track = get("timeline");
+  const bar = track.children[1];
+  const pointer = {button: 0, isPrimary: true, pointerId: 1, pointerType: "mouse", currentTarget: bar};
+  bar.onpointerdown({...pointer, clientX: 100});
+  track.onpointermove({...pointer, clientX: 400});
+  assert.equal(get("start").value, 50);
+  track.onpointerup({...pointer, type: "pointerup"});
+  assert.equal(get("simulate").disabled, false);
+  assert.deepEqual([...app.recipe().pours[1]], [50, 60, 10]);
+
+  // 用文字欄位讓段落越過移開時間：只剩移開時間錯誤，仍可拖曳並被夾回。
+  get("start").value = 70;
+  get("start").oninput({target: get("start")});
+  assert.equal(get("simulate").disabled, true);
+  assert.match(get("status").textContent, /不得早於最後一段注水結束（80 s）/);
+  const before = scheduled.length;
+  bar.onpointerdown({...pointer, clientX: 100});
+  track.onpointermove({...pointer, clientX: 90});
+  assert.equal(get("start").value, 50);
+  track.onpointerup({...pointer, type: "pointerup"});
+  assert.equal(get("simulate").disabled, false);
+  assert.equal(get("removeAt")["aria-invalid"], false);
+  assert.match(get("resultState").textContent, /計算中/);
+  assert.equal(scheduled.length, before + 1);
+
+  // 其他欄位錯誤時仍不允許拖曳。
+  get("amount").value = 300;
+  get("amount").oninput({target: get("amount")});
+  bar.onpointerdown({...pointer, clientX: 100});
+  track.onpointermove({...pointer, clientX: 50});
+  assert.equal(get("start").value, 50);
+  app.cancel();
+});
+
+test("移開時間為小數時滑桿可選到曲線終點，不移開時維持整秒", () => {
+  const app = script();
+  const get = app.document.getElementById;
+  const curve = {time: [0, 33, 89.6, 100, 100.25]};
+  for (const key of ["inlet", "outlet", "retention", "slurry", "server"]) curve[key] = [0, 5, 10, 15, 20];
+  const removed = {
+    starts: [0], curve, valid_cup: true, volume: 200, volume_time: 100.25, temp_time: 100.25,
+    stop: null, cup_temp: 72, tds: 11, ey: 13, remove_at: 100.25, left_in_dripper: 60,
+  };
+  const cursor = get("cursor");
+  cursor.value = 180;
+  app.show(removed);
+  assert.equal(cursor.max, 100.25);
+  assert.equal(cursor.step, "any");
+  assert.equal(cursor.value, 100.25);
+  assert.equal(get("outlet").textContent, "20.0");
+  for (let i = 0; i < 2; i++) {
+    cursor.oninput();
+    assert.equal(cursor.value, 100.25);
+    assert.equal(get("outlet").textContent, "20.0");
+  }
+  get("volume").onpointermove({clientX: 771});
+  assert.equal(cursor.value, 100.25);
+  cursor.value = 100;
+  cursor.oninput();
+  assert.equal(cursor.value, 100);
+  assert.equal(get("outlet").textContent, "15.0");
+
+  // 不移開：上限 180 s、整秒步進，讀值時間四捨五入寫回。
+  app.show({...removed, remove_at: null, left_in_dripper: null, volume_time: 180, temp_time: 180});
+  assert.equal(cursor.max, 180);
+  assert.equal(cursor.step, 1);
+  cursor.value = 90;
+  cursor.oninput();
+  assert.equal(cursor.value, 90);
+  assert.equal(get("time").textContent, "89.6 s");
+});
