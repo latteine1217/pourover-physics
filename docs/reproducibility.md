@@ -39,6 +39,94 @@ This loads the calibrated state, generates `v60_simulation.png`, `v60_tds.png`, 
 
 **Refitting overwrites the corresponding calibration artifacts.** To inspect existing results, use the [calibration report and diagnostics](#calibration-report-and-diagnostics). To replay without refitting, use `latest_calibrated_params()`.
 
+## Local V60 web simulator
+
+The local web interface wraps the calibrated reference case, raw PSD processing, and offline grind-photo analysis in a single localhost service without modifying the underlying ODE model or calibration files.
+
+### Startup and endpoints
+
+Start the server from the project root and open `http://127.0.0.1:8765/` (press Ctrl+C to stop):
+
+```bash
+uv run python -m pour_over.web
+```
+
+The server binds exclusively to `127.0.0.1:8765`, rejects non-local `Host` or `Origin` headers (HTTP 403), sends `Cache-Control: no-store` and a strict Content Security Policy, and never accepts client file paths. Uploaded CSVs are processed statelessly inside a per-request temporary directory that is removed after the response; uploaded photos are decoded and processed in memory.
+
+| Endpoint | Limits and concurrency | Role |
+|---|---|---|
+| `GET /`, `/app.css`, `/app.js` | Local static assets | Traditional Chinese web UI (**沖煮模擬** and **粒徑分析** tabs) |
+| `GET /baseline` | Cached at startup | Preprocessed Kinu 29 4:12 video replay, saved calibration, and accepted measurement markers |
+| `GET /psd` | Cached at startup | Baseline Kinu 29 4:12 raw PSD summary and 9-bin distribution |
+| `POST /simulate` | JSON ≤ 4 KiB; shared 4-slot semaphore | Segmented constant-rate simulation with baseline Kinu 29 PSD |
+| `POST /psd` | JSON ≤ 4 MiB, ≤ 50,000 rows; shared 4-slot semaphore | Validate raw particle CSV and return summary + 9-bin preview |
+| `POST /simulate-psd` | JSON ≤ 4 MiB, ≤ 50,000 rows; shared 4-slot semaphore | Rebuild bin geometry + `k_beta` prior, run custom-PSD simulation, and return same-recipe baseline comparison |
+| `POST /photo/threshold`, `POST /photo/detect` | PNG/JPEG ≤ 16 MiB (JSON ≤ 22 MiB); separate 2-slot semaphore | Offline thresholding and particle detection via vendored [coffeegrindsize](../pour_over/coffeegrindsize/NOTICE.md) core (does not block brew simulation) |
+
+Overloaded requests return HTTP 503.
+
+### Video baseline and recipe editing (沖煮模擬)
+
+Opening the page loads **影片基準 · 逐秒重播** (`GET /baseline`) for Kinu 29 4:12 (20 g light roast, `92 °C`, preprocessed second-by-second pour curve) along with a compact active-PSD card under **粒徑來源**.
+
+- **Selecting vs editing pours:** The timeline approximates the five baseline pours with constant-rate segments. Selecting a pour button or timeline bar moves both plot cursors (`Volume (mL)` and `Temperature (°C)`) to that segment's start without leaving video replay. On desktop (`≥ 841 px`, mouse pointer), dragging a timeline bar shifts its start time within neighbouring-segment and `180 s` bounds.
+- **Recipe limits (注水限制):** Water temperature `60–100 °C`, `1–10` segments, per-segment duration `≥ 1 s` and volume `≥ 1 mL`, flow rate `≤ 20 mL/s`, non-overlapping segments finishing within `180 s`, and total volume `≤ 500 mL`.
+- **Automatic and manual runs:** Any valid temperature or pour edit triggers a segmented constant-rate simulation 350 ms after the last edit (`POST /simulate`, or `POST /simulate-psd` when a custom PSD is committed). Select **模擬分段注水** (labeled **重新模擬** in custom mode) to run immediately. Previous plots and values stay visible under **上次結果** until the latest response succeeds; invalid fields pause auto-updates until corrected.
+- **Inspecting curves:** Hover or touch either plot, or use the time slider (`0–180 s`), to inspect `Input`, `Cup`, `Retained`, `Slurry`, and `Server` values at the nearest simulated time. Toggle **實測點** during replay to show or hide fitted outflow points and accepted server temperature points, and expand **讀值說明** for reading times and TDS denominators.
+
+### Particle-size analysis: photos and raw CSV (粒徑分析)
+
+Switch to **粒徑分析** (or select **檢視 / 更換** on the **粒徑來源** card). Two sub-modes are available:
+
+#### Photo analysis (照片分析)
+
+Uses the vendored Qt-free, pandas-free core from [coffeegrindsize](../pour_over/coffeegrindsize/NOTICE.md) (`c9035edd`, MIT license). Local PNG or JPEG photos (single-frame, `≤ 16 MB`, `8 × 8 px` minimum, `≤ 25,000,000` decoded pixels) are EXIF-transposed and any transparent alpha or `tRNS` regions are composited over white so transparency is not mistaken for dark grounds.
+
+1. **Scale calibration (1. 比例尺校正):** Select **畫參考線**, click two endpoints across an object of known length, and enter **參考長度 (mm)**, or type **比例尺 (px/mm)** directly. Pan (**移動**) and zoom (**−**, **＋**, **適合**, **1:1**, mouse wheel) affect display only; all coordinates and lengths stay in original image pixels.
+2. **Optional ROI (2. 分析區域 ROI（選填）):** Select **圈選 ROI** and click `3–64` polygon vertices (double-click, `Enter`, or **完成圈選** to close; `Backspace` removes the last draft vertex; `Esc` cancels; **清除** resets to full image). Full-image detection is capped at `4,000,000` analysis pixels and `250,000` thresholded pixels; when a large photo exceeds the limit, `/photo/threshold` flags `roi_required` so you can crop to a representative polygon without losing pixel resolution.
+3. **Threshold preview and detection (3. 閾值 (%)):** Default parameters match upstream `coffeegrindsize` (`threshold = 58.8%`; under **進階偵測參數（預設同原版）**: `min_surface = 5 px²`, `max_cluster_axis = 100 px`, `min_roundness = 0`, `quick = false`). Run **閾值預覽** (`POST /photo/threshold`) to inspect the red mask (**閾值預覽** layer) and workload counts, then run **偵測顆粒** (`POST /photo/detect`) to inspect red outlines and blue centers (**偵測結果** layer). Changing scale, ROI, threshold, or detection parameters clears stale preview or detection outputs.
+4. **Erase misdetections, export, or transfer (4. 移除誤判與匯出):** Enable **移除誤判** and adjust **橡皮擦半徑** (`8–60 px`) to exclude false detections (at least one particle must remain; **復原全部移除** restores all). Select **匯出 CSV** to download a standard 7-column `*_PSD_export_data.csv` (`ID,SURFACE,ROUNDNESS,SHORT_AXIS,LONG_AXIS,VOLUME,PIXEL_SCALE`), or select **轉進粒徑分析** to switch to **CSV 匯入** and analyze the active particles while forwarding the photo run's `min_surface` setting.
+
+#### Raw CSV import (CSV 匯入)
+
+Loads the Kinu 29 4:12 raw export by default (`GET /psd`). Drag and drop a `PSD_export_data.csv` or use **選擇 CSV 檔案** (`POST /psd`). Validation enforces the raw export contract in [Particle-size distribution](model.md#particle-size-distribution) (`PIXEL_SCALE`, `SHORT_AXIS`, `LONG_AXIS`, `SURFACE` required; single positive finite `PIXEL_SCALE`; UTF-8 BOM accepted; `_stats.csv` and zero in-range samples rejected; pseudo-3D `VOLUME` ignored in favor of equivalent-sphere volume). Select **檢視基準（Kinu 29 4:12）** to preview the baseline PSD again.
+
+The 9 unequal-width model bins (`0.075–3.00 mm`, `B1–B9`) are displayed as equal-width categorical bars so wide coarse bins do not create area distortion; empty bins are preserved, **體積占比** and **數量占比** can be toggled, and hovering or clicking bars or table rows inspects single-bin counts and shares.
+
+### Applying a custom PSD, same-recipe comparison, revert, and reset
+
+- **Explicit commit (套用至沖煮 / 重新套用至沖煮):** Uploading a CSV or transferring from **照片分析** updates only the preview. Brew outputs change only after you select **套用至沖煮** and `POST /simulate-psd` succeeds. Invalid recipes, network/HTTP errors, or superseded responses leave the previously committed PSD, **粒徑來源** card, disclosure, comparison, and brew plots unchanged. Editing a photo or its exclusion list invalidates pending photo-derived previews/applies while leaving an already-committed brew sample intact.
+- **Same-recipe baseline comparison (同配方基準):** `POST /simulate-psd` evaluates both the custom PSD and the baseline Kinu 29 PSD under the **same water temperature, segmented constant-rate pours, and `180 s` reading time**, returning `baseline_comparison`. Each metric card shows the custom value alongside **同配方基準** and `Δ` (omitted values show `—`). Comparing against the same-recipe baseline prevents attributing the replay-to-segmented shift (for Kinu 29, stop time moves from `121.1 s` in second-by-second video replay to `128.3 s` in segmented mode) to particle size.
+- **Revert (退回基準粒徑):** Available on both the **粒徑來源** card and the **CSV 匯入** sidebar when a custom PSD is active. Restores the baseline Kinu 29 PSD while keeping custom recipe edits (returning directly to exact video replay if the recipe still matches the baseline recipe).
+- **Reset (重置基準):** In the top header. Cancels in-flight requests, clears any applied custom PSD, and restores the exact Kinu 29 4:12 video replay, baseline recipe, and measurement overlay.
+
+### Interpreting the outputs and physical limits
+
+- **Two particle populations (all-sample vs model-adopted):** Summary cards on **粒徑分析** report **all-sample** `particle_count`, `d32`, and `Dv50` over all detected particles (`d32_mm`, `dv50_mm`), with **model-adopted** `d32` and `Dv50` (`model_d32_mm`, `model_dv50_mm`) shown as sublabels and carried into the **沖煮模擬** source card and disclosure. Model-adopted values are computed strictly from the 9 in-range bins (`0.075–3.00 mm`) using the same volume-weighted `S/V` and linear bin-interpolation formulas as `V60Params`. Large out-of-range clumps (`≥ 3.00 mm`) can shift all-sample `d32` and `Dv50` sharply while leaving model-adopted values and simulated brews unchanged.
+- **Excluded out-of-range volume:** Before applying, **粒徑分析** reports both counts and equivalent-sphere excluded volume fractions below `0.075 mm` (`below_range_volume_fraction`) and at or above `3.00 mm` (`above_range_volume_fraction`). When any particles are `≥ 3.00 mm`, a warning highlights potential clumps excluded by the model so you can inspect or erase them in **照片分析**.
+- **Detection floor and missing `min_surface` in raw CSV:** The detection floor is computed as area-equivalent diameter `2·√(A/π) / PIXEL_SCALE`. Transfers from **照片分析** forward the actual `min_surface` (`min_surface_px`) to `/psd` and `/simulate-psd` (`detection_floor_assumed = false`). Because the standard 7-column `PSD_export_data.csv` does not record `min_surface`, direct CSV imports (including re-importing an exported CSV) explicitly apply the default `A = 5 px²` assumption (`detection_floor_assumed = true`) rather than substituting the minimum particle area found in the file. Any bin whose lower edge falls below the floor is marked **偵測下限截斷** (`censored = true`); this indicates optical resolution truncation, not an absence of fines.
+- **Reading times and TDS denominators:**
+  - *Video replay (`GET /baseline`):* Cup volume, simulated TDS, and EY are read at `125 s` (last `use_for_fit` volume observation); cup temperature is read at `132 s`. Calibration TDS (**校準 TDS**, `11.60 g/L`) divides predicted extracted mass by the **measured** final cup volume (`250.1 mL`), whereas simulated TDS divides cumulative outlet solute mass by predicted cup volume after outflow lag.
+  - *Custom runs (`POST /simulate`, `POST /simulate-psd`):* Cup volume, cup temperature, TDS, and EY are all read at `180 s`. A valid cup requires final cup volume `> 2 mL` (`STOP_TOL_ML`) and peak cup outflow `> 0.05 mL/s` (`OBSERVED_STOP_THRESHOLD_MLPS`); below either threshold, stop time, cup temperature, and TDS are omitted (`—`). If drainage has not stopped by `180 s` (`stop = null`), TDS is omitted because solute at the bed outlet has not finished reaching the cup.
+- **Fixed `k` and `τ_tort` limitation:** Custom-PSD runs rebuild bin-resolved extraction geometry and recompute `k_beta = k_beta_prior_from_psd()`, but keep Kinu 29's calibrated permeability `k` and slow-pool tortuosity `τ_tort` fixed (along with dose, dripper/server thermal parameters, and `max_EY`). Because permeability is not inferred from PSD alone, custom PSD changes primarily affect extraction (TDS and EY), while flow-rate and stop-time sensitivity to grind size is limited. All custom-PSD scenarios are uncalibrated explorations, not validated cross-grind predictions.
+
+### Reproducible walkthrough and web checks
+
+To verify the end-to-end PSD workflow locally with version-controlled data:
+
+1. Start `uv run python -m pour_over.web` and open `http://127.0.0.1:8765/`. Confirm **沖煮模擬** loads the Kinu 29 4:12 replay (`92 °C`, five pours).
+2. Open **粒徑分析** → **CSV 匯入** and upload [data/kinu_28_light/4:20/PSD_export_data.csv](../data/kinu_28_light/4:20/PSD_export_data.csv). Expected summary: `1,921` total particles (`1,902` in range; `19` below `0.075 mm`, `0.0014%` excluded volume; `0` at or above `3.00 mm`), scale `34.10 px/mm`, all-sample `d32 = 0.912 mm` / `Dv50 = 1.135 mm`, model-adopted `d32 = 0.912 mm` / `Dv50 = 1.126 mm`, and `5 px²` assumed detection floor `73.99 μm`.
+3. Keep the default `92 °C` temperature and five-segment pour schedule, then select **套用至沖煮**. Expected `180 s` outputs: cup volume `252.61 mL`, TDS ≈ `13.63 g/L` versus same-recipe baseline Kinu 29 TDS ≈ `11.62 g/L` (`Δ ≈ +2.01 g/L`).
+4. Select **退回基準粒徑** (or **重置基準**) and confirm the Kinu 29 4:12 baseline state is restored.
+
+Automated regression checks for the local web backend and frontend state machine:
+
+```bash
+uv run python -m unittest tests/test_web.py tests/test_web_psd.py tests/test_web_photo.py
+node --check pour_over/web_assets/app.js
+node --test tests/test_web_ui.cjs
+```
+
 ## Preparing your measurements
 
 Use a separate `data/<case>/` directory for each brew. The [reference case directory](../data/kinu_29_light/4:12/) provides complete examples.
@@ -170,7 +258,7 @@ This keeps calibration and evaluation separate when new measurements are added l
 | Water balance residual | ≤ 0.05 mL |
 | Clipping activity fraction | ≤ 1% |
 
-Interpret missing accepted observations using applicability and QC fields. An unevaluated item is not an independent validation pass. CLI completion does not imply successful research validation: inspect individual checks in the [benchmark CSV](../data/benchmark_suite_summary.csv). Two cases currently pass and two fail; the full suite does not pass.
+Interpret missing accepted observations using applicability and QC fields. An unevaluated item is not an independent validation pass. CLI completion does not imply successful research validation: inspect individual checks in the [benchmark CSV](../data/benchmark_suite_summary.csv). In the current transfer evaluation, only the reference case passes and all three transfer cases fail; the full suite does not pass.
 
 Confidence intervals are conditional slices with other parameters fixed, not full joint intervals. If neither bound is identifiable within a ±2× range, freeze the parameter rather than adding fitting freedom.
 
@@ -189,6 +277,7 @@ New fits, scans, or benchmarks that produce research conclusions require updatin
 | [evaluation.py](../pour_over/evaluation.py) | Prepared measured cases, the shared χ² calculation, diagnostics, and provenance |
 | [fitting.py](../pour_over/fitting.py), [benchmark.py](../pour_over/benchmark.py), [identifiability.py](../pour_over/identifiability.py) | Staged calibration, gates, and parameter identifiability |
 | [showcase_state.py](../pour_over/showcase_state.py), [viz.py](../pour_over/viz.py), [analysis.py](../pour_over/analysis.py) | Scenarios around the shared calibration baseline, figures, sensitivity, and grind analysis |
+| [web.py](../pour_over/web.py), [web_psd.py](../pour_over/web_psd.py), [web_photo.py](../pour_over/web_photo.py), [web_assets/](../pour_over/web_assets/), [coffeegrindsize/](../pour_over/coffeegrindsize/NOTICE.md) | Local V60 web server, stateless PSD CSV / photo analysis endpoints, UI assets, and vendored Qt-free detection core |
 | [data/](../data/), [tools/video/](../tools/video/README.md), [tests/](../tests/) | Measurements and calibration artifacts, video workflow, and regression tests |
 
 Measurement evaluation and plotting share settings through `fit_config`; they do not import the optimizer. Both benchmark replay and showcase scenarios restore summaries through `calibrated_state`, preserving their existing missing-file and legacy-summary behavior. Existing imports from `fitting` remain compatible through re-exports; the package-level exports still load eagerly.

@@ -4,7 +4,7 @@
 
 A coupled reduced-order model for studying how pouring becomes outflow, solute release, and cup temperature. The model combines porous-media hydraulics, measured particle-size distributions, and multi-node heat balances so that brewing curves and their underlying physical assumptions can be tested together.
 
-[Model and assumptions](docs/model.md) · [Reproducibility and calibration](docs/reproducibility.md) · [Literature map](docs/literature_map.md)
+[Local V60 simulator](#local-v60-simulator) · [Model and assumptions](docs/model.md) · [Reproducibility and calibration](docs/reproducibility.md) · [Literature map](docs/literature_map.md)
 
 ## Research scope
 
@@ -68,24 +68,22 @@ uv sync
 
 ### Local V60 simulator
 
-Run `uv run python -m pour_over.web` from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/). The Traditional Chinese interface runs locally with two tabs (**沖煮模擬** and **粒徑分析**). Press Ctrl+C in the terminal to stop the service.
+Start the local web interface from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/) (press Ctrl+C to stop):
 
-The **沖煮模擬** tab replays the Kinu 29 4:12 video case by default with its preprocessed second-by-second input, saved calibration, and a compact preview of the active particle-size distribution. The timeline approximates each pour with a constant rate. Select a segment using its volume button or timeline bar to move both plot cursors to its start and edit its settings. Selection alone leaves the replay active. On desktop, drag a segment to change its start time.
+```bash
+uv run python -m pour_over.web
+```
 
-Changing the water temperature or pour schedule triggers a segmented simulation 350 ms after the last valid edit. The plots, measurements and reading notes stay on screen under **上次結果** until the new result arrives. If an input is invalid, correct the highlighted field to resume automatic updates. Select **模擬分段注水** to run the displayed schedule immediately. **重置基準** restores the exact replay, baseline particle-size distribution, and measurement overlay.
+The Traditional Chinese interface runs locally with two tabs: **沖煮模擬** replays the calibrated Kinu 29 4:12 video case (`92 °C`, five pours) and explores custom temperatures or pour schedules; **粒徑分析** inspects raw particle CSVs or local PNG/JPEG grind photos using the vendored Qt-free core from [coffeegrindsize](pour_over/coffeegrindsize/NOTICE.md).
 
-Move across either plot, touch a point or use the time slider with the arrow keys to inspect both plots at the nearest simulated time. The legends show input, cup volume, retained water, slurry temperature and server temperature. **實測點** toggles the measurement markers during replay. Expand **讀值說明** for the reading times and TDS denominators.
+**Try a particle-size comparison with repository data:**
 
-The **粒徑分析** tab loads the Kinu 29 4:12 raw particle export by default and supports two local workflows:
+1. On **沖煮模擬**, inspect the default Kinu 29 4:12 video replay and leave the initial `92 °C` temperature and five-segment pour schedule unchanged.
+2. Open **粒徑分析** → **CSV 匯入** and upload [data/kinu_28_light/4:20/PSD_export_data.csv](data/kinu_28_light/4:20/PSD_export_data.csv) (raw particle export, not `_stats.csv`) to preview its all-sample vs model-adopted `d32` / `Dv50`, out-of-range excluded volume, detection floor, and 9-bin distribution. Previewing does not alter the active brew.
+3. Select **套用至沖煮**. The simulator switches from second-by-second video replay to a segmented constant-rate run read at `180 s` and shows each output beside its same-recipe baseline (**同配方基準**): the simulated TDS is ≈ 13.63 g/L using the Kinu 28 PSD versus ≈ 11.62 g/L using the baseline Kinu 29 PSD under the same segmented recipe and reading time (swapping only the PSD, not comparing measured brews).
+4. Select **退回基準粒徑** to return to the baseline PSD while keeping custom recipe edits, or **重置基準** to restore the exact video replay.
 
-- **CSV 匯入**：Accepts coffeegrindsize `PSD_export_data.csv` files (drag-and-drop or file picker, up to 4 MB, processed statelessly in an isolated temporary directory). Summary metrics report all-sample `particle_count`, `d32`, and `Dv50` alongside the model-adopted `d32` and `Dv50` computed from the `0.075–3.00 mm` bins, plus equivalent-sphere excluded volume shares below `0.075 mm` and at or above `3.00 mm` before applying so large clumps are visible. Direct CSV imports estimate the area-equivalent detection floor (`2√(A/π)/px_per_mm`) using an explicit `5 px²` default assumption rather than the sample minimum. The 9-bin distribution normalizes fractions over in-range particles, preserves empty bins, toggles between volume and number shares on equal-width categorical bars, and flags bins whose lower edge falls below the detection floor.
-- **照片分析**：Accepts local PNG or JPEG grind photos (up to 16 MB, validated with Pillow and processed statelessly in memory using the vendored Qt-free core from [coffeegrindsize](pour_over/coffeegrindsize/NOTICE.md)). Draw a reference line with a known physical length or enter `px/mm` directly (zoom and pan preserve original pixel coordinates), optionally select a polygon ROI for large images, preview thresholding, detect particles with the upstream default algorithm parameters (carrying the `min_surface` setting into the distribution floor and censored-bin flags), erase misdetections, export a standard raw `PSD_export_data.csv`, or send the detected particles directly into **CSV 匯入** for distribution analysis.
-
-Uploaded or photo-derived distributions stay in preview until you select **套用至沖煮** and the latest simulation succeeds; failed validations, network errors, or stale responses leave the committed PSD, source card, comparison, and brew outputs unchanged. When active, the brew source card and disclosure report the model-adopted `d32`, `Dv50`, and in-range particle count, and each metric shows a same-recipe comparison against the baseline Kinu 29 PSD at the same water temperature, segmented constant-rate pours, and 180 s reading time so replay-versus-segmented differences are not attributed to particle size. Custom-PSD simulations rebuild the bin-resolved geometry and `k_beta` prior from the raw particles while holding the Kinu 29 calibrated permeability `k` and tortuosity `τ_tort` fixed: this mainly affects extraction (TDS and EY), while flow-rate and stop-time response to grind size is limited, and runs remain uncalibrated exploratory scenarios. Select **退回基準粒徑** to return to the baseline PSD while keeping custom pour edits, or **重置基準** to restore the exact video replay.
-
-The replay reads cup volume, TDS and extraction yield at the last valid volume observation (125 s) and cup temperature at 132 s. Calibration TDS uses measured cup volume. Simulated TDS estimates concentration from cumulative solute mass at the bed outlet divided by predicted cup volume after outflow lag.
-
-Custom scenarios report values at 180 s. A valid cup requires more than 2 mL and peak cup outflow above 0.05 mL/s. Below either threshold the interface omits stop time, cup temperature and TDS. If drainage is still in progress, it omits TDS because some outlet solute has yet to reach the cup. The dose and equipment stay fixed. Use these scenarios to explore the model near the reference recipe; accuracy for new recipes or grinds requires independent validation.
+Custom-PSD runs rebuild bin-resolved extraction geometry and the `k_beta` clogging prior from the raw particles while holding the Kinu 29 calibrated permeability `k` and tortuosity `τ_tort` fixed (along with dose and equipment). As a result, changes mainly affect extraction (TDS and EY), flow-rate and stop-time sensitivity to grind size is limited, and custom runs remain uncalibrated exploratory scenarios. See the [local V60 web simulator guide](docs/reproducibility.md#local-v60-web-simulator) for photo calibration and ROI workflows, CSV export, particle-population and detection-floor interpretation, reading times, and TDS denominators.
 
 ### Python API
 
@@ -117,7 +115,7 @@ See [Model applicability](docs/model.md#model-applicability) for the full assump
 | Resource | Contents |
 |---|---|
 | [Model and assumptions](docs/model.md) | Equations, PSD contract, parameter roles, and limitations |
-| [Reproducibility and calibration](docs/reproducibility.md) | Simulation, data preparation, fitting, benchmarks, and code organization |
+| [Reproducibility and calibration](docs/reproducibility.md) | Simulation, local web simulator guide, data preparation, fitting, benchmarks, and code organization |
 | [Measurement workflow](tools/video/README.md) | Frame-by-frame video readings and observation construction |
 | [Literature map](docs/literature_map.md) | Sources and evidence strength for each closure |
 | [Reference case data](data/kinu_29_light/4:12/) | Measured curves, PSD, calibration summaries, and diagnostic figures |
