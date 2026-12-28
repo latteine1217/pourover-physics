@@ -4,7 +4,6 @@ const slider = byId("slider");
 const points = byId("points");
 const cursor = byId("cursor");
 const track = byId("timeline");
-const selectors = byId("pours");
 const removeInput = byId("removeAt");
 const fields = ["start", "amount", "duration"];
 const horizon = 180;
@@ -24,6 +23,9 @@ let timer;
 let pending;
 let revision = 0;
 let drag;
+// 移開濾杯分段控制：true＝「指定時間移開」。此模式下欄位空白視為不合法，而非「不移開」。
+let removeMode = false;
+let markerDrag;
 // 粒徑分析狀態只存在本分頁記憶體中，避免跨分頁或伺服器共用狀態。
 let baselinePsd = null;
 let baselinePsdFailed = false;
@@ -90,10 +92,29 @@ function validate({temperature, pours, remove_at = null}) {
   }
 }
 
-// 空白代表不移開；非數字輸入（瀏覽器回報 badInput）視為非法值而非空白。
+// 「排到停流」時回傳 null（不移開）；「指定時間移開」時空白與非數字輸入（badInput）皆視為非法值。
 function removeAt() {
   if (removeInput.validity?.badInput) return NaN;
-  return removeInput.value === "" || removeInput.value == null ? null : removeInput.valueAsNumber;
+  if (removeInput.value === "" || removeInput.value == null) return removeMode ? NaN : null;
+  return removeInput.valueAsNumber;
+}
+
+function pourEnd() {
+  return pours.reduce((end, [start, , duration]) => Math.max(end, start + duration), 0);
+}
+
+// What：切換移開濾杯模式。Why：選「指定時間移開」時直接帶入最常用的初值（最後一段結束後 30 s，
+// 不超過 180 s），使用者不必先讀說明或手動輸入即可看到結果（設計文件規則 5、6）。
+function setRemoveMode(on, moveFocus = false) {
+  removeMode = on;
+  if (on) {
+    const end = pourEnd();
+    removeInput.value = String(Number.isFinite(end) ? Math.min(horizon, Math.max(1, +(end + 30).toFixed(2))) : horizon);
+  } else {
+    removeInput.value = "";
+  }
+  if (moveFocus) byId(on ? "removeOn" : "removeOff").focus?.();
+  edited();
 }
 
 // limit：段落結束上限，預設 180 s；有合法移開時間時改為移開時刻。
@@ -130,10 +151,18 @@ function isBaselineRecipe() {
   return pours.every((row, i) => row.every((val, j) => val === baseline.pours[i][j]));
 }
 
+// 結果卡頂端的狀態列：只有伺服器或模擬失敗時可見，並附唯一的「重試」；
+// 輸入錯誤時「重試」不出現（修正欄位後會自動重算）。
 function report(message, error = true) {
   const status = byId("status");
   status.textContent = message;
   status.classList.toggle("error", error);
+  byId("retry").hidden = !error || Boolean(baseline && validate(recipe()));
+}
+
+function retry() {
+  if (!baseline) return simulate();
+  if (prepare()) simulate(recipe());
 }
 
 function reportPsd(message, error = false, {fromPendingAction = false} = {}) {
@@ -283,56 +312,88 @@ function select(index) {
   readTime(pours[index][0]);
 }
 
+// 時間軸是唯一的配方編輯器：每段一個可拖曳區塊，寬度＝持續時間，區塊內標註水量。
 function makeButtons() {
-  selectors.replaceChildren();
   track.replaceChildren();
   pours.forEach((_, index) => {
-    for (const group of [selectors, track]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = index + 1;
-      button.onclick = () => select(index);
-      if (group === track) {
-        button.onpointerdown = event => startDrag(event, index);
-      } else {
-        button.append(document.createElement("span"));
-      }
-      group.append(button);
-    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pour";
+    button.append(document.createElement("span"));
+    button.onclick = () => select(index);
+    button.onpointerdown = event => startDrag(event, index);
+    button.onkeydown = event => pourKey(event, index);
+    track.append(button);
   });
+}
+
+// What：鍵盤編輯段落。Why：拖曳只支援滑鼠，鍵盤需能完成同樣的移動與刪除（設計文件驗收）。
+// 方向鍵移動 1 s（Shift 10 s），受相鄰段落與移開時刻約束；Delete / Backspace 刪除此段。
+function pourKey(event, index) {
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    const error = validate(recipe());
+    if (error && error.field !== "removeAt") return;
+    const step = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 10 : 1);
+    const start = boundedStart(pours, index, pours[index][0] + step, dragLimit());
+    selected = index;
+    if (start === pours[index][0]) return select(index);
+    pours[index][0] = start;
+    select(index);
+    edited();
+  } else if ((event.key === "Delete" || event.key === "Backspace") && pours.length > 1) {
+    event.preventDefault();
+    removePour(index);
+    track.children[selected]?.focus?.();
+  }
+}
+
+function removePour(index) {
+  pours.splice(index, 1);
+  makeButtons();
+  select(Math.min(index, pours.length - 1));
+  edited();
 }
 
 function renderEditor() {
   const error = validate(recipe());
   const total = pours.reduce((sum, row) => sum + row[1], 0);
+  const pouring = pours.reduce((sum, row) => sum + row[2], 0);
   const [, amount, duration] = pours[selected];
-  byId("total").textContent = Number.isFinite(total) ? `總量 ${+total.toFixed(2)} mL` : "請填入水量";
+  byId("total").textContent = Number.isFinite(total)
+    ? `總量 ${+total.toFixed(2)} mL${pouring > 0 ? ` · 平均 ${(total / pouring).toFixed(2)} mL/s` : ""}`
+    : "請填入水量";
   byId("selection").textContent = `第 ${selected + 1} 段`;
   byId("rate").textContent = amount > 0 && duration > 0 ? `平均 ${(amount / duration).toFixed(2)} mL/s` : "—";
   byId("remove").disabled = pours.length === 1;
-  byId("add").disabled = Boolean(error) || pours.length === 10;
-  byId("simulate").disabled = Boolean(error);
+  const add = byId("add");
+  add.disabled = Boolean(error) || pours.length === 10;
+  add.title = pours.length === 10 ? "最多 10 段" : "增加一段注水";
+  byId("retry").disabled = Boolean(error);
   for (const id of ["temperature", "removeAt", ...fields]) {
     const invalid = error?.field === id && (id === "temperature" || id === "removeAt" || error.index === selected);
     byId(id).setAttribute("aria-invalid", invalid);
   }
-  const at = removeAt();
-  const marked = Number.isFinite(at) && at >= 0 && at <= horizon;
-  track.classList.toggle("removed", marked);
-  if (marked) track.style.setProperty("--remove", percent(at));
+  // 錯誤訊息顯示在出錯欄位旁：水溫與移開濾杯在條件列下方，段落錯誤在時間軸編輯列下方。
+  const conditionField = error?.field === "temperature" || error?.field === "removeAt";
+  byId("conditionError").textContent = error && conditionField ? error.message : "";
+  byId("pourError").textContent = error && !conditionField ? error.message : "";
+  syncRemoveControls();
+  const end = pourEnd();
+  if (Number.isFinite(end)) {
+    add.style.left = percent(Math.min(end, horizon));
+    add.classList.toggle("at-end", end > horizon - 12);
+  }
   pours.forEach(([begin, volume, length], index) => {
-    const button = selectors.children[index];
     const bar = track.children[index];
-    button.children[0].textContent = Number.isFinite(volume) ? String(+volume.toFixed(2)) : "—";
+    bar.children[0].textContent = Number.isFinite(volume) ? String(+volume.toFixed(2)) : "—";
     const description = [begin, length, volume].every(Number.isFinite)
       ? `第 ${index + 1} 段，${begin} s 開始，持續 ${length} s，${volume} mL`
       : `第 ${index + 1} 段，請補齊注水設定`;
-    for (const item of [button, bar]) {
-      item.setAttribute("aria-pressed", index === selected);
-      item.setAttribute("aria-label", description);
-      item.title = description;
-    }
-    button.classList.toggle("invalid", error?.index === index);
+    bar.setAttribute("aria-pressed", index === selected);
+    bar.setAttribute("aria-label", description);
+    bar.title = description;
+    bar.classList.toggle("invalid", error?.index === index);
     bar.hidden = !(begin >= 0 && begin < horizon && length > 0);
     if (!bar.hidden) {
       bar.style.left = percent(begin);
@@ -342,14 +403,32 @@ function renderEditor() {
   return error;
 }
 
+// 分段控制、移開時間欄位與時間軸上的移開標記，三者皆由 removeMode 與欄位值推得。
+function syncRemoveControls() {
+  for (const [id, on] of [["removeOff", !removeMode], ["removeOn", removeMode]]) {
+    byId(id).setAttribute("aria-checked", String(on));
+    byId(id).setAttribute("tabindex", on ? "0" : "-1");
+  }
+  byId("removeField").hidden = !removeMode;
+  const at = removeAt();
+  const marked = Number.isFinite(at) && at >= 0 && at <= horizon;
+  track.classList.toggle("removed", marked);
+  if (marked) track.style.setProperty("--remove", percent(at));
+  const marker = byId("removeMarker");
+  marker.hidden = !marked;
+  if (marked) {
+    marker.style.left = percent(at);
+    marker.setAttribute("aria-valuenow", String(at));
+    marker.setAttribute("aria-valuetext", `${at} s`);
+  }
+}
+
 function prepare() {
   cancel();
-  byId("switch").hidden = true;
-  byId("simulate").textContent = "重新模擬";
   const error = renderEditor();
   byId("resultState").textContent = error ? "上次結果 · 輸入錯誤" : "上次結果 · 計算中";
-  if (error) report(error.message);
-  else report(appliedPsd ? "準備自訂粒徑分段模擬…" : "準備分段等速模擬…", false);
+  // 輸入錯誤已顯示在欄位旁；狀態列只保留計算進度（供螢幕閱讀器）。
+  report(error ? "" : (appliedPsd ? "準備自訂粒徑分段模擬…" : "準備分段等速模擬…"), false);
   return !error;
 }
 
@@ -357,24 +436,27 @@ function edited() {
   if (prepare()) timer = setTimeout(() => simulate(recipe()), 350);
 }
 
+// 新增段落的預設：前一段結束後 15 s 開始、持續 10 s、60 mL；超出 180 s 或總量上限時依可用空間縮短。
 function addPour() {
   if (validate(recipe())) return;
-  const [start, , duration] = pours.at(-1);
-  const end = start + duration;
+  const end = pourEnd();
   const remaining = Math.floor(horizon - end);
   const available = Math.floor(500 - pours.reduce((sum, row) => sum + row[1], 0));
   if (remaining < 1 || available < 1) {
-    report("新增一段至少需要 1 秒與 1 mL，請先調整既有段落。");
+    byId("pourError").textContent = "新增一段至少需要 1 秒與 1 mL，請先調整既有段落。";
     return;
   }
-  const length = Math.min(8, remaining);
-  const next = Math.min(horizon - length, end + Math.min(10, remaining - length));
-  pours.push([next, Math.min(50, available, 20 * length), length]);
+  const length = Math.min(10, remaining);
+  const next = Math.min(horizon - length, end + Math.min(15, remaining - length));
+  pours.push([next, Math.min(60, available, 20 * length), length]);
   makeButtons();
   select(pours.length - 1);
   edited();
 }
 
+// What：段落拖曳。中段拖曳移動開始時間；左右 8 px 把手調整開始或結束（另一端固定）。
+// Why：段落區塊帶左右把手外觀，把手必須真的可調，否則外觀會誤導（設計文件規則 5）。
+const HANDLE_PX = 8;
 function startDrag(event, index) {
   if (event.button !== 0 || !event.isPrimary) return;
   select(index);
@@ -382,8 +464,30 @@ function startDrag(event, index) {
   const error = validate(recipe());
   if (event.pointerType !== "mouse" || !matchMedia("(min-width: 841px)").matches
       || (error && error.field !== "removeAt")) return;
+  const rect = event.currentTarget.getBoundingClientRect();
+  const offset = event.clientX - rect.left;
+  let mode = "move";
+  if (rect.width >= 3 * HANDLE_PX) {
+    if (offset <= HANDLE_PX) mode = "start";
+    else if (rect.width - offset <= HANDLE_PX) mode = "end";
+  }
   event.currentTarget.setPointerCapture(event.pointerId);
-  drag = {id: event.pointerId, x: event.clientX, start: pours[index][0], index};
+  drag = {id: event.pointerId, x: event.clientX, start: pours[index][0], duration: pours[index][2], index, mode};
+}
+
+function dragged(seconds) {
+  const {index, start, duration, mode} = drag;
+  if (mode === "move") return [boundedStart(pours, index, start + seconds, dragLimit()), duration];
+  // 流率上限 20 mL/s 決定最短持續時間。
+  const shortest = Math.max(1, pours[index][1] / 20);
+  const low = index > 0 ? pours[index - 1][0] + pours[index - 1][2] : 0;
+  const high = Math.min(pours[index + 1]?.[0] ?? horizon, dragLimit());
+  if (mode === "end") {
+    return [start, Math.max(shortest, Math.min(high - start, duration + seconds))];
+  }
+  const end = start + duration;
+  const begin = Math.max(low, Math.min(end - shortest, start + seconds));
+  return [begin, end - begin];
 }
 
 function moveDrag(event) {
@@ -391,32 +495,86 @@ function moveDrag(event) {
   const offset = event.clientX - drag.x;
   if (Math.abs(offset) < 3 && !drag.moved) return;
   const seconds = Math.round(offset * horizon / track.getBoundingClientRect().width);
-  const start = boundedStart(pours, drag.index, drag.start + seconds, dragLimit());
-  if (start === pours[drag.index][0]) return;
+  const [start, duration] = dragged(seconds);
+  if (start === pours[drag.index][0] && duration === pours[drag.index][2]) return;
   if (!drag.moved) {
-    // 拖曳期間只預覽段首，保留原本提示，避免取消時重送失敗的配方或未完成的粒徑切換。
+    // 拖曳期間只預覽段落，保留原本提示，避免取消時重送失敗的配方或未完成的粒徑切換。
     drag.cancelledPsd = Boolean(pendingPsdAction);
     drag.resume = Boolean(timer || (pending && !pendingPsdAction));
     cancelRequest();
     drag.moved = true;
   }
   pours[drag.index][0] = start;
+  pours[drag.index][2] = duration;
   byId("start").value = start;
+  byId("duration").value = duration;
   renderEditor();
   readTime(start);
 }
 
 function finishDrag(event) {
   if (event.pointerId !== drag?.id) return;
-  const {moved, index, start, resume, cancelledPsd} = drag;
+  const {moved, index, start, duration, resume, cancelledPsd} = drag;
   drag = null;
   if (!moved) return;
-  if (event.type !== "pointerup" || pours[index][0] === start) {
+  if (event.type !== "pointerup" || (pours[index][0] === start && pours[index][2] === duration)) {
     pours[index][0] = start;
+    pours[index][2] = duration;
     select(index);
     if (cancelledPsd) byId("resultState").textContent = "上次結果 · 已取消粒徑切換";
     if (!resume) return;
   }
+  edited();
+}
+
+// 移開標記：可沿時間軸拖曳或以方向鍵調整，範圍為最後一段注水結束至 180 s。
+function markerBounds() {
+  const end = pourEnd();
+  return [Math.max(1, Number.isFinite(end) ? end : 1), horizon];
+}
+
+function setMarker(seconds) {
+  const [low, high] = markerBounds();
+  removeInput.value = String(Math.max(low, Math.min(high, seconds)));
+  renderEditor();
+}
+
+function markerKey(event) {
+  const at = removeAt();
+  if (!Number.isFinite(at)) return;
+  const [low, high] = markerBounds();
+  const step = event.shiftKey ? 10 : 1;
+  const next = {ArrowLeft: at - step, ArrowDown: at - step, ArrowRight: at + step, ArrowUp: at + step,
+    Home: low, End: high}[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  setMarker(Math.round(next * 100) / 100);
+  edited();
+}
+
+function startMarkerDrag(event) {
+  if (event.button !== 0 || !event.isPrimary) return;
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+  markerDrag = {id: event.pointerId, value: removeInput.value, moved: false};
+}
+
+function moveMarkerDrag(event) {
+  if (event.pointerId !== markerDrag?.id) return;
+  const {left, width} = track.getBoundingClientRect();
+  if (!(width > 0)) return;
+  if (!markerDrag.moved) {
+    cancelRequest();
+    markerDrag.moved = true;
+  }
+  setMarker(Math.round(horizon * (event.clientX - left) / width));
+}
+
+function finishMarkerDrag(event) {
+  if (event.pointerId !== markerDrag?.id) return;
+  const {moved, value} = markerDrag;
+  markerDrag = null;
+  if (!moved) return;
+  if (event.type !== "pointerup") removeInput.value = value;
   edited();
 }
 
@@ -431,6 +589,7 @@ function reset(cancelMedia = false) {
     if (hadPhotoPending) reportPhoto("已取消進行中的照片分析。", false);
   }
   appliedPsd = null;
+  removeMode = false;
   removeInput.value = "";
   if (!baseline) {
     renderPsdView();
@@ -572,32 +731,49 @@ function show(data, psdUsed = null) {
   // 移開時曲線止於可能非整數的移開時刻；滑桿改為連續並以曲線終點為上限，才能選到最後一筆。
   cursor.max = removed ? data.curve.time.at(-1) : horizon;
   cursor.step = removed ? "any" : 1;
-  byId("results").hidden = false;
+  const results = byId("results");
+  results.hidden = false;
+  results.classList.toggle("loading", false);
+  results.setAttribute("aria-busy", "false");
   byId("plots").hidden = false;
   byId("resultState").textContent = "";
   byId("mode").textContent = measured
     ? "影片基準 · 逐秒重播"
-    : (shownPsd ? "自訂情境 · 分段等速注水 · 自訂粒徑" : "自訂情境 · 分段等速注水");
+    : (shownPsd ? "自訂配方 · 分段等速注水 · 自訂粒徑（未校準）" : "自訂配方 · 分段等速注水");
   byId("overlay").hidden = !measured;
-  byId("switch").hidden = !measured;
-  byId("simulate").textContent = measured ? "模擬分段注水" : "重新模擬";
-  report(
-    measured
-      ? "重播完整逐秒注水曲線。"
-      : (shownPsd ? `已套用 ${shownPsd.source} 粒徑與目前注水設定。` : "已套用分段注水與水溫。"),
-    false,
-  );
+  // 成功時不顯示狀態文字；自訂粒徑的套用訊息只留給螢幕閱讀器（#status 非錯誤時視覺隱藏）。
+  report(shownPsd ? `已套用 ${shownPsd.source} 粒徑與目前注水設定。` : "", false);
+  let notice = "";
+  if (!data.valid_cup) {
+    notice = "杯量或峰值流率不足，無法判定停流、杯溫與 TDS。";
+  } else if (data.stop === null) {
+    notice = removed
+      ? `移開濾杯時仍在出液，濾杯殘留 ${data.left_in_dripper.toFixed(1)} mL 不進杯。`
+      : "180 秒內未停流，暫不顯示 TDS。";
+  }
+  // 主指標（杯量、TDS、萃取率）大字；次指標（停流、杯溫、濾杯殘留）小字。
+  // DOM 順序維持既有欄位順序，視覺排列由 CSS 依 data-key 安排。
+  const primary = new Set(["volume", "tds", "ey"]);
   const metrics = [
     ["停流", "stop", "s", 1], ["杯量", "volume", "mL", 2],
     ["杯溫", "cup_temp", "°C", 1], ["TDS", "tds", "g/L", 2], ["萃取率", "ey", "%", 2],
     ...(removed ? [["濾杯殘留", "left_in_dripper", "mL", 1]] : []),
   ];
+  // 自訂模式每格左右並列「基準杯（實測）｜這杯」；基準重播模式只有一欄（附實測讀值）。
+  const reference = measured ? null : (baseline?.measured ?? {});
   const values = metrics.map(([title, key, unit, digits]) => {
+    const label = `${title} (${unit})`;
+    const paired = Boolean(reference) && key !== "left_in_dripper";
     const metric = document.createElement("div");
-    metric.className = "metric";
-    metric.textContent = `${title} (${unit})`;
+    // 類名不用 primary：該名稱是全域主按鈕樣式。
+    metric.className = `metric ${primary.has(key) ? "lead" : "minor"}${paired ? " paired" : ""}`;
+    metric.setAttribute("data-key", key);
+    metric.setAttribute("data-label", label);
+    metric.setAttribute("role", "group");
+    metric.setAttribute("aria-label", label);
     const value = document.createElement("strong");
     value.textContent = Number.isFinite(data[key]) ? data[key].toFixed(digits) : "—";
+    if (!Number.isFinite(data[key]) && notice) value.append(infoTip(notice));
     metric.append(value);
     if (measured && key !== "ey") {
       const observed = document.createElement("small");
@@ -616,23 +792,30 @@ function show(data, psdUsed = null) {
       compare.append(delta);
       metric.append(compare);
     }
+    if (paired) {
+      const ref = document.createElement("small");
+      ref.className = "ref";
+      const observedValue = reference[key];
+      ref.textContent = Number.isFinite(observedValue) ? observedValue.toFixed(digits) : "—";
+      if (!Number.isFinite(observedValue)) {
+        ref.append(infoTip(key === "ey" ? "影片基準未量測萃取率，只有杯量、TDS、停流與杯溫實測值。" : "影片基準沒有這項實測值。"));
+      }
+      metric.append(ref);
+    }
     return metric;
   });
   byId("metrics").replaceChildren(...values);
   byId("metrics").classList.toggle("removed", removed);
+  byId("metrics").classList.toggle("paired", Boolean(reference));
+  const summary = {sumVolume: ["volume", 1], sumTds: ["tds", 2], sumEy: ["ey", 1]};
+  for (const [id, [key, digits]] of Object.entries(summary)) {
+    byId(id).textContent = Number.isFinite(data[key]) ? data[key].toFixed(digits) : "—";
+  }
   const timing = measured
     ? `杯量、TDS 與萃取率取 ${volume_time} s，杯溫取 ${temp_time} s。`
     : (removed
       ? `杯量、杯溫、TDS 與萃取率取移開濾杯時 ${volume_time} s；濾杯殘留 ${data.left_in_dripper.toFixed(1)} mL 未進杯。`
       : `杯量、杯溫、TDS 與萃取率取 ${volume_time} s。`);
-  let notice = "";
-  if (!data.valid_cup) {
-    notice = "杯量或峰值流率不足，無法判定停流、杯溫與 TDS。";
-  } else if (data.stop === null) {
-    notice = removed
-      ? `移開濾杯時仍在出液，濾杯殘留 ${data.left_in_dripper.toFixed(1)} mL 不進杯。`
-      : "180 秒內未停流，暫不顯示 TDS。";
-  }
   byId("notice").textContent = notice;
   const disclosure = byId("psdDisclosure");
   disclosure.hidden = !shownPsd;
@@ -655,7 +838,9 @@ function show(data, psdUsed = null) {
       : `模擬 TDS 以出口累積溶質除以延遲後的模擬杯量 ${data.volume.toFixed(2)} mL 估算。`));
   byId("calibration").textContent = measured
     ? `校準 TDS ${data.calibrated_tds.toFixed(2)} g/L，分母為實測杯量 ${measured.volume.toFixed(1)} mL。`
-    : "有效杯量須大於 2 mL，峰值出流須高於 0.05 mL/s。";
+    : "有效杯量須大於 2 mL，峰值出流須高於 0.05 mL/s。" + (Number.isFinite(baseline?.volume_time)
+      ? `「基準杯（實測）」為影片基準的實測值：杯量與 TDS 取 ${baseline.volume_time} s 的最終杯，杯溫取 ${baseline.temp_time} s，停流為實測停流時間；萃取率無實測值。`
+      : "");
   byId("notes").textContent = measured
     ? "時間帶以分段等速近似注水。虛線標示注水起點，圓點為有效量測，壺溫僅顯示通過篩選的讀值。曲線延伸至 180 秒。"
     : (shownPsd
@@ -667,6 +852,19 @@ function show(data, psdUsed = null) {
     : "粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。";
   draw();
   readTime(cursor.valueAsNumber);
+}
+
+// 資訊圖示：「—」旁的原因說明，滑過或鍵盤聚焦時以 tooltip 顯示（設計文件規則 4）。
+function infoTip(text) {
+  const tip = document.createElement("span");
+  tip.className = "info";
+  tip.textContent = "i";
+  tip.setAttribute("tabindex", "0");
+  tip.setAttribute("role", "img");
+  tip.setAttribute("aria-label", text);
+  tip.setAttribute("data-tip", text);
+  tip.title = text;
+  return tip;
 }
 
 function readTime(seconds) {
@@ -770,19 +968,23 @@ function renderBrewPsdCard() {
   badge.textContent = appliedPsd ? "已套用" : "基準";
   badge.classList.toggle("custom", Boolean(appliedPsd));
   byId("revertBrewPsd").hidden = !appliedPsd;
+  // 來源名稱與狀態合併為「Kinu 29 4:12（基準）」；模型採用值收進按鈕 tooltip 與無障礙描述。
+  const meta = byId("brewPsdMeta");
   if (!active) {
-    byId("brewPsdSource").textContent = "基準 · Kinu 29 4:12";
-    byId("brewPsdMeta").textContent = baselinePsdFailed
+    byId("brewPsdSource").textContent = "Kinu 29 4:12";
+    meta.textContent = baselinePsdFailed
       ? "基準粒徑分布尚未取得，沖煮仍使用 Kinu 29 基準粒徑。"
       : "載入基準粒徑分布中…";
+    byId("openPsd").title = meta.textContent;
     byId("brewPsdBars").replaceChildren();
     return;
   }
   const modelD32 = modelD32Of(active);
   const modelDv50 = modelDv50Of(active);
-  byId("brewPsdSource").textContent = active.source;
-  byId("brewPsdMeta").textContent =
+  byId("brewPsdSource").textContent = active.is_baseline ? active.source.replace(/^基準 · /, "") : active.source;
+  meta.textContent =
     `模型採用 d32 ${modelD32.toFixed(3)} mm · Dv50 ${modelDv50.toFixed(3)} mm · 入箱 ${active.in_range_count.toLocaleString()} / ${active.particle_count.toLocaleString()} 顆`;
+  byId("openPsd").title = `${meta.textContent}。點擊檢視或更換粒徑。`;
   const maxFrac = Math.max(...active.bins.map(b => b.volume_fraction), 0.01);
   const bars = active.bins.map(bin => {
     const bar = document.createElement("span");
@@ -1184,7 +1386,6 @@ async function applyCurrentPsd() {
   cancel();
   const error = renderEditor();
   if (error) {
-    byId("switch").hidden = true;
     byId("resultState").textContent = appliedPsd
       ? `上次結果 · 輸入錯誤（維持 ${appliedPsd.source}）`
       : `上次結果 · 輸入錯誤（未套用 ${candidate.source}）`;
@@ -1194,8 +1395,6 @@ async function applyCurrentPsd() {
     renderPsdView();
     return;
   }
-  byId("switch").hidden = true;
-  byId("simulate").textContent = "重新模擬";
   byId("resultState").textContent = `上次結果 · 套用 ${candidate.source} 中`;
   reportPsd(`正在套用 ${candidate.source} 至沖煮模擬…`, false, {fromPendingAction: true});
   switchTab("brew");
@@ -1217,7 +1416,6 @@ async function revertToBaselinePsd() {
   cancel();
   const error = renderEditor();
   if (error) {
-    byId("switch").hidden = true;
     byId("resultState").textContent = appliedPsd
       ? `上次結果 · 輸入錯誤（維持 ${appliedPsd.source}）`
       : "上次結果 · 輸入錯誤";
@@ -1227,8 +1425,6 @@ async function revertToBaselinePsd() {
     renderPsdView();
     return;
   }
-  byId("switch").hidden = true;
-  byId("simulate").textContent = "重新模擬";
   byId("resultState").textContent = "上次結果 · 退回基準粒徑中";
   reportPsd("正在退回基準粒徑並重新模擬…", false, {fromPendingAction: true});
   if (activeTab !== "brew") switchTab("brew");
@@ -1303,7 +1499,23 @@ temp.oninput = () => {
   slider.value = temp.value;
   edited();
 };
-removeInput.oninput = edited;
+removeInput.oninput = () => {
+  if (removeInput.value !== "" || removeInput.validity?.badInput) removeMode = true;
+  edited();
+};
+byId("removeOff").onclick = () => removeMode && setRemoveMode(false);
+byId("removeOn").onclick = () => !removeMode && setRemoveMode(true);
+byId("removeMode").onkeydown = event => {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  setRemoveMode(!removeMode, true);
+};
+const marker = byId("removeMarker");
+marker.onpointerdown = startMarkerDrag;
+marker.onpointermove = moveMarkerDrag;
+marker.onpointerup = marker.onpointercancel = marker.onlostpointercapture = finishMarkerDrag;
+marker.onkeydown = markerKey;
+byId("retry").onclick = retry;
 slider.oninput = () => {
   temp.value = slider.value;
   edited();
@@ -1317,12 +1529,7 @@ fields.forEach((id, index) => {
 });
 byId("reset").onclick = () => reset(true);
 byId("add").onclick = addPour;
-byId("remove").onclick = () => {
-  pours.splice(selected, 1);
-  makeButtons();
-  select(Math.min(selected, pours.length - 1));
-  edited();
-};
+byId("remove").onclick = () => removePour(selected);
 track.onpointermove = moveDrag;
 track.onpointerup = track.onpointercancel = track.onlostpointercapture = finishDrag;
 points.onchange = draw;

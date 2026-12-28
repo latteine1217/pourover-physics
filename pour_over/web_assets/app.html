@@ -20,78 +20,76 @@
   </header>
 
   <main class="wrap" id="panel-brew" role="tabpanel" aria-labelledby="tab-brew">
+    <!-- 手機版頂部固定結果列：編輯配方時仍看得到杯量、TDS、萃取率（桌面版由 CSS 隱藏）。 -->
+    <div id="brewSummary" aria-hidden="true">
+      <span>杯量 <b id="sumVolume">—</b> mL</span>
+      <span>TDS <b id="sumTds">—</b> g/L</span>
+      <span>萃取率 <b id="sumEy">—</b> %</span>
+    </div>
     <form id="recipe" novalidate>
       <fieldset id="inputs" disabled>
-        <div class="water">
-          <div class="row">
-            <label for="temperature">水溫</label>
-            <div><input id="temperature" type="number" min="60" max="100" step="any" required> °C</div>
+        <div class="brew-conditions">
+          <div class="cond cond-water">
+            <label for="temperature" class="cond-label">水溫</label>
+            <span class="temp-input"><input id="temperature" type="number" min="60" max="100" step="any" required> °C</span>
+            <input id="slider" aria-label="水溫 (°C)" type="range" min="60" max="100" step="0.5">
           </div>
-          <input id="slider" aria-label="水溫 (°C)" type="range" min="60" max="100" step="0.5">
-          <div class="row hint"><span>60 °C</span><span>100 °C</span></div>
-        </div>
-        <div class="row heading">
-          <h2>注水段落 (mL)</h2>
-          <output id="total"></output>
-        </div>
-        <div id="pours" role="group" aria-label="選擇注水段落"></div>
-        <div class="row selected">
-          <strong id="selection"></strong>
-          <output id="rate"></output>
-        </div>
-        <div class="fields">
-          <label>開始 (s)<input id="start" type="number" min="0" max="180" step="any" required></label>
-          <label>持續 (s)<input id="duration" type="number" min="1" max="180" step="any" required></label>
-          <label>水量 (mL)<input id="amount" type="number" min="1" max="500" step="any" required></label>
-        </div>
-        <div class="row actions">
-          <button type="button" id="add">＋ 增加一段</button>
-          <button type="button" id="remove">刪除此段</button>
-        </div>
-        <div class="fields remove-field">
-          <label>移開濾杯 (s)<input id="removeAt" type="number" min="1" max="180" step="any" placeholder="留空＝不移開，排水至 180 s"></label>
-        </div>
-        <p class="hint remove-hint">選填。移開時仍在濾杯內的水不進杯，杯量、杯溫、TDS 與萃取率改在移開時讀取。</p>
-        <details id="limits">
-          <summary>注水限制</summary>
-          <p>水溫 60–100 °C，最多 10 段，總量 ≤ 500 mL，流率 ≤ 20 mL/s。每段至少 1 秒，180 秒內注完。移開濾杯時間選填，須為 1–180 秒且不早於最後一段注水結束。</p>
-        </details>
-        <div id="brewPsd" class="psd-card">
-          <div class="row">
-            <h3>粒徑來源</h3>
-            <span id="brewPsdBadge" class="tag">基準</span>
-          </div>
-          <p id="brewPsdSource" class="psd-source-name">基準 · Kinu 29 4:12</p>
-          <p id="brewPsdMeta" class="hint">載入粒徑分布中…</p>
-          <div id="brewPsdBars" class="mini-bars" aria-hidden="true"></div>
-          <div class="row psd-card-actions">
-            <button type="button" id="openPsd">檢視 / 更換</button>
+          <div class="cond cond-psd" id="brewPsd">
+            <span class="cond-label">粒徑來源</span>
+            <button type="button" id="openPsd" class="psd-source" aria-describedby="brewPsdMeta">
+              <span class="psd-source-name"><span id="brewPsdSource">Kinu 29 4:12</span><span id="brewPsdBadge" class="psd-badge">基準</span></span>
+              <span id="brewPsdBars" class="mini-bars" aria-hidden="true"></span>
+              <span id="brewPsdMeta" class="sr-only">載入粒徑分布中…</span>
+            </button>
             <button type="button" id="revertBrewPsd" class="ghost" hidden>退回基準粒徑</button>
           </div>
+          <div class="cond cond-remove">
+            <span class="cond-label" id="removeLabel">移開濾杯</span>
+            <div class="segmented" id="removeMode" role="radiogroup" aria-labelledby="removeLabel">
+              <button type="button" role="radio" id="removeOff" aria-checked="true" tabindex="0">排到停流</button>
+              <button type="button" role="radio" id="removeOn" aria-checked="false" tabindex="-1" title="移開時仍在濾杯內的水不進杯；杯量、杯溫、TDS 與萃取率改在移開時讀取。">指定時間移開</button>
+            </div>
+            <label class="remove-field" id="removeField" hidden><input id="removeAt" type="number" min="1" max="180" step="any" aria-label="移開濾杯時間 (s)"> s</label>
+          </div>
         </div>
-        <button type="submit" id="simulate" class="primary">模擬分段注水</button>
+        <p id="conditionError" class="field-error" role="alert"></p>
+        <div class="recipe-editor">
+          <div class="row timeline-title">
+            <h2>注水時間軸 (s)</h2>
+            <output id="total"></output>
+          </div>
+          <div class="timeline-wrap">
+            <div id="timeline" role="group" aria-label="注水時間軸"></div>
+            <button type="button" id="removeMarker" role="slider" aria-label="移開濾杯時間 (s)" aria-valuemin="1" aria-valuemax="180" hidden>移開</button>
+            <button type="button" id="add" aria-label="增加一段注水">＋</button>
+          </div>
+          <div id="ticks" aria-hidden="true"></div>
+          <div class="pour-editor">
+            <p class="pour-name"><strong id="selection"></strong> <output id="rate"></output></p>
+            <div class="fields">
+              <label>開始 (s)<input id="start" type="number" min="0" max="180" step="any" required></label>
+              <label>持續 (s)<input id="duration" type="number" min="1" max="180" step="any" required></label>
+              <label>水量 (mL)<input id="amount" type="number" min="1" max="500" step="any" required></label>
+            </div>
+            <button type="button" id="remove" class="ghost">刪除此段</button>
+          </div>
+          <p id="pourError" class="field-error" role="alert"></p>
+        </div>
       </fieldset>
-      <div id="feedback">
-        <p id="status" role="status">載入影片基準中…</p>
-        <p class="hint" id="switch">調整水溫或注水設定會自動切換至分段等速模擬。</p>
-      </div>
     </form>
-    <section id="results" hidden>
-      <div class="row">
+    <section id="results" class="loading" aria-busy="true">
+      <div class="row results-head">
         <h2 id="mode"></h2>
         <span id="resultState"></span>
         <label id="overlay"><input type="checkbox" id="points" checked> 實測點</label>
       </div>
-      <div id="metrics"></div>
-      <p id="notice" role="status"></p>
-      <p id="psdDisclosure" class="disclosure" hidden></p>
-      <div class="row timeline-title">
-        <h3>注水時間軸 (s)</h3>
-        <span class="hint" id="dragHint">點選段落，拖曳調整開始時間</span>
+      <div id="feedback">
+        <p id="status" role="status">載入影片基準中…</p>
+        <button type="button" id="retry" hidden>重試</button>
       </div>
-      <div id="timeline" role="group" aria-label="注水時間軸"></div>
-      <div id="ticks" aria-hidden="true"></div>
-      <div id="plots" hidden>
+      <div id="metrics"></div>
+      <p id="notice" class="sr-only" role="status"></p>
+      <div id="plots">
         <div class="row">
           <label for="cursor">時間 <output id="time"></output></label>
           <input type="range" min="0" max="180" step="1" id="cursor" value="0" aria-label="圖表時間 (s)">
@@ -123,11 +121,12 @@
             <div class="guide"></div>
           </div>
         </article>
-        <details>
+        <details id="readingNotes">
           <summary>讀值說明</summary>
           <p id="readings"></p>
           <p id="calibration"></p>
           <p id="notes"></p>
+          <p id="psdDisclosure" class="disclosure" hidden></p>
           <p id="scopeNote">粉量、器具與粒徑固定。自訂情境供探索注水節奏與水溫的影響，跨配方預測尚待實驗驗證。</p>
         </details>
       </div>

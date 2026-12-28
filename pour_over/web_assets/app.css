@@ -72,22 +72,12 @@ input::-webkit-inner-spin-button { appearance: none }
 input[aria-invalid=true] { border-color: #973b21; background: #fff4ed }
 input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 #temperature { width: 76px; font-size: 18px; font-weight: 600 }
-#slider { margin-top: 6px }
-#limits { margin: 0; border: 0; padding: 0 }
 .hint, details, #status, #notice, #psdStatus { font-size: 13px; color: var(--muted) }
-.heading { border-top: 1px solid var(--rule); padding-top: 19px; margin: 20px 0 12px }
 #total, #rate { color: var(--pine); font-weight: 600; font-size: 14px }
-#pours, .fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px }
-#pours button { padding: 0; min-height: 44px; line-height: 1.35 }
-#pours button span { display: block; font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#pours button[aria-pressed=true], .primary { color: white; background: var(--pine); border-color: var(--pine) }
-#pours button.invalid { border-color: #973b21; text-decoration: underline wavy #c5512a }
-.selected { margin: 17px 0 9px; font-size: 14px }
-.fields { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.primary { color: white; background: var(--pine); border-color: var(--pine) }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
 .fields label { font-size: 13px; color: var(--muted) }
 .fields input { display: block; font-size: 16px; margin-top: 5px; color: var(--ink) }
-.remove-field { grid-template-columns: minmax(0, 1fr); margin-top: 4px }
-.remove-hint { margin: 4px 0 12px }
 .actions { margin: 12px 0 }
 .actions button { flex: 1; padding: 4px }
 #remove, .ghost { background: transparent; border-color: transparent }
@@ -95,7 +85,6 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 .full { width: 100%; margin-top: 8px }
 .primary { width: 100%; margin: 18px 0 10px; min-height: 44px }
 .primary:enabled:hover,
-#pours button[aria-pressed=true]:enabled:hover,
 .tabs button[aria-selected=true]:enabled:hover,
 .subtabs button[aria-pressed=true]:enabled:hover,
 .metric-toggle button[aria-pressed=true]:enabled:hover,
@@ -121,11 +110,6 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
   background: #fdf6ec;
   border-left: 3px solid var(--gold);
   padding: 6px 8px;
-}
-.psd-card {
-  border-top: 1px solid var(--rule);
-  margin-top: 14px;
-  padding-top: 12px;
 }
 .psd-source-name {
   font-size: 13px;
@@ -154,8 +138,6 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 }
 .mini-bars span.empty { background: #dce4e0 }
 .mini-bars span.censored { background: var(--gold) }
-.psd-card-actions { gap: 6px }
-.psd-card-actions button { flex: 1; padding: 4px 8px; font-size: 13px }
 #feedback, #psdFeedback, #photoFeedback { min-height: 64px }
 #status, #psdStatus, #photoStatus { color: var(--pine); font-weight: 600; margin-bottom: 5px; font-size: 13px }
 #status.error, #notice, #psdStatus.error, #photoStatus.error { color: #973b21 }
@@ -421,16 +403,9 @@ tbody tr.empty-bin td { color: var(--muted) }
   form, .psd-sidebar { border: none; padding: 0 }
   header { min-height: 66px; flex-wrap: wrap; padding: 10px 0; row-gap: 8px }
   header p { margin-left: 0; margin-right: auto }
-  .water { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 15px; align-items: center }
-  .water .hint { display: none }
-  #slider { margin: 0 }
-  #pours button span { font-size: 12px }
   #feedback, #psdFeedback { min-height: 44px }
-  .heading { margin: 8px 0; padding-top: 8px }
-  .selected { margin: 8px 0 5px }
   .actions { margin: 8px 0 }
   .primary { margin: 8px 0 }
-  #dragHint { display: none }
   #timeline button { cursor: pointer }
   .metric strong { font-size: 20px }
   #metrics, #psdMetrics, #photoMetrics { margin: 10px 0; min-height: 64px }
@@ -459,12 +434,351 @@ tbody tr.empty-bin td { color: var(--muted) }
   .legend span::before { width: 9px; margin-right: 3px }
   #timeline button { font-size: 12px }
   #ticks { font-size: 11px }
-  input[type=number], #pours button, .actions button, .tabs button, .metric-toggle button { min-height: 44px }
+  input[type=number], .actions button, .tabs button, .metric-toggle button { min-height: 44px }
 }
 @media (max-width: 360px) {
-  #pours button span { font-size: 11px }
   #mode { font-size: 12px }
   #resultState { font-size: 11px }
   #metrics, #metrics.removed, #psdMetrics, #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
   .metric:nth-child(4) { border: 0; padding: 0 }
+}
+
+/* === 沖煮模擬 版面 === */
+/* What：沖煮分頁改為單欄：條件列 → 配方時間軸 → 結果卡 → 圖表。
+   Why：設計文件「沖煮模擬」— 時間軸是唯一的配方編輯器，結果卡主指標是唯一重點，本屏不設主按鈕。 */
+#panel-brew {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  --icon-volume: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z'/%3E%3Cpath d='M17 10h1.5a2.5 2.5 0 0 1 0 5H17'/%3E%3Cpath d='M8 3v2M12 3v2'/%3E%3C/svg%3E");
+  --icon-tds: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 3c3.5 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.5-6.5 6-11z'/%3E%3Cpath d='M7 15h10' /%3E%3Cpath d='M7.5 17.5h9' stroke-width='3'/%3E%3C/svg%3E");
+  --icon-ey: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='8' opacity='.35'/%3E%3Cpath d='M12 4a8 8 0 0 1 7.6 10.5'/%3E%3Cpath d='M9.5 14.5l5-5'/%3E%3Ccircle cx='9.5' cy='9.5' r='.8'/%3E%3Ccircle cx='14.5' cy='14.5' r='.8'/%3E%3C/svg%3E");
+  --icon-stop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3c2.6 3.4 4.5 5.7 4.5 8.3a4.5 4.5 0 0 1-9 0C5.5 8.7 7.4 6.4 10 3z'/%3E%3Cpath d='M15 19h6M18 16v6' transform='rotate(45 18 19)'/%3E%3C/svg%3E");
+  --icon-cup_temp: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 4a2 2 0 0 1 4 0v10a4 4 0 1 1-4 0z'/%3E%3Cpath d='M12 9v7'/%3E%3C/svg%3E");
+  --icon-left_in_dripper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M3 5h18l-7 11h-4z'/%3E%3Cpath d='M10 19h4'/%3E%3C/svg%3E");
+}
+#panel-brew #recipe { padding: 0; border: 0 }
+.sr-only, #panel-brew #status:not(.error) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 條件列：水溫、粒徑來源、移開濾杯，權重低於時間軸與結果卡。 */
+.brew-conditions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 34px; padding: 0 2px }
+.cond { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.cond-label { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap }
+.temp-input { white-space: nowrap }
+.cond-water #slider { width: 130px; margin: 0 }
+.psd-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 320px;
+}
+.psd-source .psd-source-name { margin: 0; font-size: 14px }
+.psd-badge { color: var(--muted); font-weight: 500 }
+.psd-badge::before { content: "（" }
+.psd-badge::after { content: "）" }
+.psd-badge.custom { color: #784610; font-weight: 600 }
+.psd-source .mini-bars { width: 74px; height: 22px; margin: 0; flex: none }
+#revertBrewPsd { font-size: 13px; min-height: 34px }
+.segmented {
+  display: inline-flex;
+  border: 1px solid #b6c7bf;
+  border-radius: 3px;
+  background: white;
+  padding: 2px;
+  gap: 2px;
+}
+.segmented button { border: 0; min-height: 32px; padding: 3px 12px; background: transparent; color: var(--muted) }
+.segmented button[aria-checked=true] { background: var(--pine); color: white }
+.segmented button[aria-checked=true]:enabled:hover { background: #0b423b; color: white }
+.remove-field { display: flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap }
+.remove-field input { width: 76px; font-size: 16px }
+.field-error { color: #973b21; font-size: 13px; font-weight: 600; margin-top: 6px }
+.field-error:empty { display: none }
+
+/* 配方時間軸：段落區塊寬度＝持續時間，區塊內標註水量；左右把手可調開始與結束。 */
+.recipe-editor { background: white; padding: 14px 22px 12px; margin-top: 12px; border-top: 2px solid var(--pine) }
+#panel-brew .timeline-title { border-top: 0; padding: 0 0 6px }
+#panel-brew .timeline-title h2 { font-size: 16px }
+.timeline-wrap { position: relative; margin: 0 var(--right) 0 var(--left); padding-top: 24px }
+#panel-brew #timeline { margin: 0; height: 54px }
+#panel-brew #timeline button.pour {
+  min-height: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  border-inline: 1px solid #e7cfae;
+}
+#timeline .pour { container-type: inline-size }
+#timeline .pour span { pointer-events: none; white-space: nowrap }
+/* 區塊太窄放不下水量時不顯示截斷的數字；水量仍在可存取名稱、tooltip 與下方欄位。 */
+@container (max-width: 30px) { #timeline .pour span { display: none } }
+#timeline .pour::before,
+#timeline .pour::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  width: 8px;
+  cursor: ew-resize;
+  opacity: .55;
+  background: linear-gradient(to right, transparent 2px, currentColor 2px 3px, transparent 3px 5px, currentColor 5px 6px, transparent 6px);
+}
+#timeline .pour::before { left: 0 }
+#timeline .pour::after { right: 0 }
+#timeline .pour.invalid { background: #fff4ed; color: #973b21; border-block-color: #973b21; text-decoration: underline wavy #c5512a }
+#panel-brew #timeline.removed::after { top: -24px }
+#add {
+  position: absolute;
+  top: 35px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
+  transform: translateX(8px);
+  z-index: 2;
+}
+#add.at-end { top: 0; width: 22px; height: 22px; min-height: 22px; font-size: 14px; transform: translateX(-50%) }
+#removeMarker {
+  position: absolute;
+  top: 0;
+  min-height: 20px;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 2px;
+  background: #973b21;
+  color: white;
+  font-size: 12px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 4;
+}
+#removeMarker:enabled:hover { background: #7a2e19 }
+.pour-editor { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; margin-top: 2px }
+.pour-name { min-width: 160px; font-size: 14px; padding-bottom: 9px }
+.pour-editor .fields { flex: 1; max-width: 420px }
+#remove { color: #973b21; min-width: 96px }
+
+/* 結果卡：主指標杯量、TDS、萃取率大字；次指標停流、杯溫（與濾杯殘留）小字。 */
+#results { min-height: 150px }
+#panel-brew #feedback { min-height: 0 }
+#panel-brew #feedback:has(#status.error) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 6px 6px 6px 11px;
+  background: #fff4ed;
+  border-left: 3px solid #973b21;
+}
+#panel-brew #feedback #status { margin: 0 }
+#retry { flex: none; margin-left: auto }
+#panel-brew #metrics,
+#panel-brew #metrics.removed {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(170px, .95fr);
+  grid-template-areas:
+    "volume tds ey stop"
+    "volume tds ey cup_temp"
+    "volume tds ey left_in_dripper";
+  align-items: start;
+  row-gap: 6px;
+  margin: 14px 0 16px;
+}
+#metrics .metric {
+  --pad: 0px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
+  column-gap: 10px;
+  padding-left: var(--pad);
+  border-left: 0;
+}
+#metrics .metric[data-key=tds], #metrics .metric[data-key=ey], #metrics .metric.minor {
+  --pad: 15px;
+  border-left: 1px solid var(--rule);
+}
+#metrics [data-key=volume] { grid-area: volume }
+#metrics [data-key=tds] { grid-area: tds }
+#metrics [data-key=ey] { grid-area: ey }
+#metrics [data-key=stop] { grid-area: stop }
+#metrics [data-key=cup_temp] { grid-area: cup_temp }
+#metrics [data-key=left_in_dripper] { grid-area: left_in_dripper }
+/* 標籤一律可見；圖示只輔助辨識（規則 4）。 */
+#metrics .metric::before {
+  content: attr(data-label);
+  grid-column: 1 / -1;
+  padding-left: 21px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#metrics .metric::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: var(--pad);
+  width: 16px;
+  height: 16px;
+  background: var(--pine);
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+#metrics [data-key=volume] { --icon: var(--icon-volume) }
+#metrics [data-key=tds] { --icon: var(--icon-tds) }
+#metrics [data-key=ey] { --icon: var(--icon-ey) }
+#metrics [data-key=stop] { --icon: var(--icon-stop) }
+#metrics [data-key=cup_temp] { --icon: var(--icon-cup_temp) }
+#metrics [data-key=left_in_dripper] { --icon: var(--icon-left_in_dripper) }
+#metrics .metric strong { font-size: 18px; line-height: 1.25; font-weight: 600 }
+#metrics .metric.lead strong { font-size: clamp(30px, 3.1vw, 42px); line-height: 1.15; margin-top: 4px }
+#metrics .metric small { display: block; font-size: 13px; color: var(--muted) }
+#metrics .metric small span { color: var(--pine); font-weight: 600 }
+#metrics .metric small.compare { grid-column: 1 / -1; margin-top: 2px }
+/* 自訂模式：「基準杯（實測）｜這杯」左右並列、底線對齊（規則 3）。 */
+#metrics .metric.paired { grid-template-columns: auto minmax(0, 1fr) }
+#metrics .metric.paired .ref { grid-column: 1; grid-row: 2; font-size: 18px; font-weight: 600; color: var(--muted); line-height: 1.25 }
+#metrics .metric.paired strong { grid-column: 2; grid-row: 2 }
+#metrics .metric.paired .compare { grid-row: 3 }
+#metrics .metric.lead.paired .ref::before,
+#metrics .metric.lead.paired strong::before {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted);
+}
+#metrics .metric.lead.paired .ref::before { content: "基準杯（實測）" }
+#metrics .metric.lead.paired strong::before { content: "這杯" }
+/* 次指標同一列：標籤｜基準｜這杯（與主指標同為左基準、右這杯）。 */
+#metrics .metric.minor { grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline }
+#metrics .metric.minor::before { grid-column: 1 }
+#metrics .metric.minor.paired .ref { grid-column: 2; grid-row: 1; font-size: 15px }
+#metrics .metric.minor.paired .ref::after { content: "｜"; margin-left: 4px; font-weight: 400; color: var(--rule) }
+#metrics .metric.minor.paired strong { grid-column: 3; grid-row: 1 }
+#metrics .metric.minor small:not(.compare):not(.ref) { grid-column: 3; grid-row: 2; text-align: right }
+#metrics .metric.minor .compare { grid-row: auto }
+/* 「—」旁的資訊圖示，原因以 tooltip 顯示（滑過或聚焦）。 */
+#metrics .info {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  margin-left: 6px;
+  vertical-align: middle;
+  border: 1.5px solid var(--gold);
+  border-radius: 50%;
+  color: var(--gold);
+  font: italic 700 11px/1 Georgia, serif;
+  cursor: help;
+}
+#metrics .info:hover::after, #metrics .info:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 220px;
+  padding: 7px 9px;
+  background: var(--ink);
+  color: white;
+  font: 400 12px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  border-radius: 3px;
+  z-index: 10;
+  white-space: normal;
+}
+#metrics [data-key=ey] .info:hover::after, #metrics [data-key=ey] .info:focus-visible::after { left: auto; right: -8px; transform: none }
+#readingNotes .disclosure { margin: 8px 0 0 }
+
+/* 載入：首次載入顯示骨架；重算或輸入錯誤時保留上一份結果並降低不透明度，版面不跳動。 */
+#results.loading #metrics {
+  min-height: 92px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #eef2ef 0 30%, #f6f8f6 45%, #eef2ef 60%) 0 0 / 300% 100%;
+  animation: brew-skeleton 1.4s linear infinite;
+}
+#results.loading #mode:empty::before { content: ""; display: block; width: 220px; height: 18px; background: #eef2ef; border-radius: 2px }
+#results.loading canvas { background: #f2f5f2 }
+#results.loading .guide, #inputs:disabled #add { visibility: hidden }
+#results.loading:has(#status.error) #metrics { animation: none }
+@keyframes brew-skeleton { to { background-position: -150% 0 } }
+#metrics, #plots, #brewSummary { transition: opacity .15s }
+#panel-brew:has(#resultState:not(:empty)) :is(#metrics, #plots, #brewSummary) { opacity: .45 }
+#resultState { margin-right: auto }
+
+/* 手機版頂部固定結果列。 */
+#brewSummary { display: none }
+@media (max-width: 840px) {
+  #brewSummary {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    margin: -14px 0 0;
+    padding: 8px 10px;
+    background: white;
+    border-bottom: 2px solid var(--pine);
+    font-size: 12px;
+    color: var(--muted);
+    box-shadow: 0 2px 6px rgb(32 48 45 / .08);
+  }
+  #brewSummary b { color: var(--ink); font-size: 16px; font-weight: 650 }
+  .brew-conditions { flex-direction: column; align-items: stretch; gap: 10px }
+  .cond { gap: 10px }
+  .cond-label { min-width: 58px }
+  .cond-water #slider { flex: 1; width: auto }
+  .psd-source { flex: 1; max-width: none; justify-content: space-between }
+  .recipe-editor { padding: 12px 8px 10px; margin-top: 4px }
+  #timeline .pour::before, #timeline .pour::after { display: none }
+  #panel-brew #timeline button.pour { cursor: pointer }
+  .pour-editor { align-items: stretch }
+  .pour-name { padding-bottom: 0; width: 100% }
+  .pour-editor .fields { max-width: none; flex-basis: 100% }
+  #remove { width: 100% }
+  #panel-brew #metrics,
+  #panel-brew #metrics.removed {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: "volume tds ey" "stop cup_temp left_in_dripper";
+    row-gap: 12px;
+    margin: 10px 0;
+  }
+  #metrics .metric.minor[data-key=stop] { --pad: 0px; border-left: 0 }
+  #metrics .metric.minor { grid-template-columns: auto minmax(0, 1fr); align-items: end }
+  #metrics .metric.minor::before { grid-column: 1 / -1 }
+  #metrics .metric.minor.paired .ref { grid-column: 1; grid-row: 2 }
+  #metrics .metric.minor.paired strong { grid-column: 2; grid-row: 2 }
+  #metrics .metric.minor strong { grid-column: 1; grid-row: 2 }
+  #metrics .metric.minor small:not(.compare):not(.ref) { grid-column: 1 / -1; grid-row: 3; text-align: left }
+  #metrics .metric.lead strong { font-size: 24px }
+}
+@media (max-width: 580px) {
+  #metrics .metric { --pad: 0px }
+  #metrics .metric[data-key=tds], #metrics .metric[data-key=ey], #metrics .metric.minor { --pad: 6px }
+  #metrics .metric.minor[data-key=stop] { --pad: 0px }
+  #metrics .metric::before { font-size: 11px; padding-left: 17px; white-space: normal; line-height: 15px }
+  #metrics .metric::after { width: 13px; height: 13px }
+  #metrics .metric.lead strong { font-size: 20px }
+  #metrics .metric.paired { column-gap: 4px }
+  #metrics .metric.paired .ref, #metrics .metric.minor.paired .ref { font-size: 11px }
+  #metrics .metric.minor strong { font-size: 15px }
+  #metrics .metric.lead.paired .ref::before { content: "實測" }
+  #metrics .metric small { font-size: 11px }
 }

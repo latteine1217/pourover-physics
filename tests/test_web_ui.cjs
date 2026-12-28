@@ -62,7 +62,7 @@ test("基準、分段、未停流、杯量不足與重置", () => {
   assert.match(get("calibration").textContent, /11.50.*250.0 mL/);
   assert.equal(get("metrics").children[3].children[1].children[0].textContent, "11.70");
   app.fetch = () => assert.fail("選段不應送出模擬");
-  const buttons = get("pours").children;
+  const buttons = get("timeline").children;
   assert.equal(buttons[1].children[0].textContent, "60");
   buttons[1].onclick();
   assert.equal(get("time").textContent, "33.0 s");
@@ -110,7 +110,9 @@ test("基準、分段、未停流、杯量不足與重置", () => {
   app.show(custom);
   assert.equal(get("resultState").textContent, "");
   assert.equal(get("overlay").hidden, true);
-  assert.equal(get("metrics").children[3].children.length, 1);
+  assert.equal(get("metrics").children[3].children.length, 2);
+  assert.equal(get("metrics").children[3].children[1].className, "ref");
+  assert.equal(get("metrics").children[3].children[1].textContent, "11.70");
   assert.match(get("readings").textContent, /180 s/);
   app.show({...custom, stop: null, tds: null});
   assert.match(get("notice").textContent, /未停流/);
@@ -146,18 +148,18 @@ test("拖曳與中斷、增刪段落、非法欄位", () => {
   assert.equal(track.children.length, 2);
   get("amount").value = 300;
   get("amount").oninput({target: get("amount")});
-  assert.equal(get("pours").children[1].children[0].textContent, "300");
+  assert.equal(get("timeline").children[1].children[0].textContent, "300");
   assert.equal(get("amount")["aria-invalid"], true);
-  assert.equal(get("simulate").disabled, true);
+  assert.equal(get("retry").disabled, true);
   assert.equal(get("add").disabled, true);
-  assert.match(get("status").textContent, /20 mL\/s/);
+  assert.match(get("pourError").textContent, /20 mL\/s/);
   get("amount").value = 50;
   get("amount").oninput({target: get("amount")});
   assert.equal(get("add").disabled, false);
   app.cancel();
 });
 
-test("十段同時顯示水量及段次，時間軸僅顯示段次", () => {
+test("十段時間軸區塊標註水量、段次在可存取名稱，達上限時停用新增並說明", () => {
   const app = script();
   const get = app.document.getElementById;
   app.reference = {
@@ -166,21 +168,22 @@ test("十段同時顯示水量及段次，時間軸僅顯示段次", () => {
   app.show = () => {};
   runInNewContext("baseline = reference; reset()", app);
   assert.equal(get("add").disabled, true);
-  assert.equal(get("pours").children.length, 10);
-  assert.equal(get("pours").children[9].textContent, 10);
-  assert.equal(get("pours").children[9].children[0].textContent, "40.5");
-  assert.equal(get("timeline").children[9].children.length, 0);
+  assert.equal(get("add").title, "最多 10 段");
+  assert.equal(get("timeline").children.length, 10);
+  assert.match(get("timeline").children[9]["aria-label"], /^第 10 段/);
+  assert.equal(get("timeline").children[9].children[0].textContent, "40.5");
 });
 
-test("時間軸單位只出現在標題，段落按鈕保留觸控高度", () => {
+test("時間軸單位只出現在標題，配方只在時間軸出現一次且段落保留觸控高度", () => {
   const html = readFileSync("pour_over/web_assets/app.html", "utf8");
   const css = readFileSync("pour_over/web_assets/app.css", "utf8");
   assert.match(html, /注水時間軸 \(s\)/);
-  assert.match(html, /注水段落 \(mL\)/);
+  assert.doesNotMatch(html, /id="pours"/);
   assert.match(html, /id="metrics"><\/div>\s*<p id="notice"/);
   assert.doesNotMatch(css, /#ticks::after/);
   assert.doesNotMatch(css, /#limits[^{}]*\{[^}]*float\s*:/);
-  assert.match(css, /#pours button\s*\{[^}]*min-height: 44px/);
+  const height = Number(css.match(/#panel-brew #timeline button\.pour\s*\{[^}]*min-height: (\d+)px/)?.[1]);
+  assert.ok(height >= 44);
 });
 
 test("模擬失敗後取消拖曳或拖回原位，保留錯誤且不重送", async () => {
@@ -1497,7 +1500,7 @@ test("修復 #5：102°C 或網路失敗不可標示已套用、A→B 失敗維�
   assert.equal(get("brewPsdBadge").textContent, "基準");
   assert.equal(get("psdApplyState").textContent, "使用基準");
   assert.equal(get("psdDisclosure").hidden, true);
-  assert.equal(get("metrics").children[3].children.length, 1);
+  assert.deepEqual(get("metrics").children[3].children.map(child => child.className), [undefined, "ref"]);
 });
 
 test("回歸：cancelRequest 清除殘留套用／退回提示、拖曳中斷、不覆蓋新樣本提示與照片變更作廢待決套用", async () => {
@@ -1728,7 +1731,7 @@ test("Codex #2 & #4：基準粒徑尚未取得時重置／退回清空來源卡�
     return {ok: true, json: async () => simResA};
   };
   await app.loadBaselinePsd();
-  assert.equal(get("brewPsdSource").textContent, "基準 · Kinu 29 4:12");
+  assert.equal(get("brewPsdSource").textContent, "Kinu 29 4:12");
   assert.match(get("brewPsdMeta").textContent, /尚未取得/);
   assert.equal(get("brewPsdBars").children.length, 0);
 
@@ -1754,7 +1757,7 @@ test("Codex #2 & #4：基準粒徑尚未取得時重置／退回清空來源卡�
   // #2a：重置基準後，即使 baselinePsd 為 null，來源卡也必須還原基準名稱、標明尚未取得並清空 9 根長條。
   get("reset").onclick();
   assert.equal(get("brewPsdBadge").textContent, "基準");
-  assert.equal(get("brewPsdSource").textContent, "基準 · Kinu 29 4:12");
+  assert.equal(get("brewPsdSource").textContent, "Kinu 29 4:12");
   assert.match(get("brewPsdMeta").textContent, /尚未取得/);
   assert.equal(get("brewPsdBars").children.length, 0);
 
@@ -1764,7 +1767,7 @@ test("Codex #2 & #4：基準粒徑尚未取得時重置／退回清空來源卡�
   assert.equal(get("brewPsdBars").children.length, 9);
   await app.revertToBaselinePsd();
   assert.equal(get("brewPsdBadge").textContent, "基準");
-  assert.equal(get("brewPsdSource").textContent, "基準 · Kinu 29 4:12");
+  assert.equal(get("brewPsdSource").textContent, "Kinu 29 4:12");
   assert.match(get("brewPsdMeta").textContent, /尚未取得/);
   assert.equal(get("brewPsdBars").children.length, 0);
 });
@@ -1832,7 +1835,7 @@ test("移開濾杯：欄位驗證、請求帶出、非基準、重置清空、�
   const tiles = get("metrics").children;
   assert.equal(tiles.length, 6);
   assert.equal(metricsBox["class:removed"], true);
-  assert.equal(tiles[5].textContent, "濾杯殘留 (mL)");
+  assert.equal(tiles[5]["data-label"], "濾杯殘留 (mL)");
   assert.equal(tiles[5].children[0].textContent, "55.1");
   assert.equal(tiles[3].children[0].textContent, "10.38");
   app.draw();
@@ -1858,9 +1861,9 @@ test("移開濾杯：欄位驗證、請求帶出、非基準、重置清空、�
     get("removeAt").value = value;
     get("removeAt").validity = {badInput};
     get("removeAt").oninput();
-    assert.match(get("status").textContent, pattern);
+    assert.match(get("conditionError").textContent, pattern);
     assert.equal(get("removeAt")["aria-invalid"], true);
-    assert.equal(get("simulate").disabled, true);
+    assert.equal(get("retry").disabled, true);
     assert.match(get("resultState").textContent, /輸入錯誤/);
   }
   get("removeAt").validity = {badInput: false};
@@ -1869,13 +1872,13 @@ test("移開濾杯：欄位驗證、請求帶出、非基準、重置清空、�
   // 注水改到移開之後也被擋下（拖曳上限仍為 180 s）。
   get("removeAt").value = "100";
   get("removeAt").oninput();
-  assert.equal(get("simulate").disabled, false);
+  assert.equal(get("retry").disabled, false);
   assert.equal(app.boundedStart(app.recipe().pours, 1, 175), 170);
   get("start").value = 95;
   app.select(1);
   get("start").value = 95;
   get("start").oninput({target: get("start")});
-  assert.match(get("status").textContent, /不得早於最後一段注水結束（105 s）/);
+  assert.match(get("conditionError").textContent, /不得早於最後一段注水結束（105 s）/);
 
   // 重置基準清空欄位並回到重播。
   get("reset").onclick();
@@ -1913,7 +1916,7 @@ test("移開濾杯時拖曳夾在移開時間內，越界後仍能拖回並恢�
   assert.equal(app.boundedStart(pours, 1, 175, 60), 50);
   get("removeAt").value = "60";
   get("removeAt").oninput();
-  assert.equal(get("simulate").disabled, false);
+  assert.equal(get("retry").disabled, false);
 
   const track = get("timeline");
   const bar = track.children[1];
@@ -1922,20 +1925,20 @@ test("移開濾杯時拖曳夾在移開時間內，越界後仍能拖回並恢�
   track.onpointermove({...pointer, clientX: 400});
   assert.equal(get("start").value, 50);
   track.onpointerup({...pointer, type: "pointerup"});
-  assert.equal(get("simulate").disabled, false);
+  assert.equal(get("retry").disabled, false);
   assert.deepEqual([...app.recipe().pours[1]], [50, 60, 10]);
 
   // 用文字欄位讓段落越過移開時間：只剩移開時間錯誤，仍可拖曳並被夾回。
   get("start").value = 70;
   get("start").oninput({target: get("start")});
-  assert.equal(get("simulate").disabled, true);
-  assert.match(get("status").textContent, /不得早於最後一段注水結束（80 s）/);
+  assert.equal(get("retry").disabled, true);
+  assert.match(get("conditionError").textContent, /不得早於最後一段注水結束（80 s）/);
   const before = scheduled.length;
   bar.onpointerdown({...pointer, clientX: 100});
   track.onpointermove({...pointer, clientX: 90});
   assert.equal(get("start").value, 50);
   track.onpointerup({...pointer, type: "pointerup"});
-  assert.equal(get("simulate").disabled, false);
+  assert.equal(get("retry").disabled, false);
   assert.equal(get("removeAt")["aria-invalid"], false);
   assert.match(get("resultState").textContent, /計算中/);
   assert.equal(scheduled.length, before + 1);
