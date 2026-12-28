@@ -1,224 +1,218 @@
+/* =========================================================================
+   V60 單杯模擬：手沖器具的實驗室儀表
+   What：冷灰底、白色浮起面板（只有結果卡、粒徑分布卡、照片預覽卡）；水＝藍、咖啡＝褐、
+         Retained＝石板灰；全站唯一 primary 為深咖啡。
+   Why：資訊層級依 docs/design.md 不變，視覺只負責讓「時間軸」與「結果卡主指標」最顯眼。
+   ========================================================================= */
 * { box-sizing: border-box }
 :root {
-  --ink: #20302d;
-  --pine: #12584f;
-  --mint: #dcece5;
-  --gold: #b36b23;
-  --rule: #d7e0db;
-  --muted: #556963;
+  /* 底與文字 */
+  --bg: #f2f4f5;
+  --panel: #ffffff;
+  --ink: #1c2430;
+  --muted: #5a6774;
+  --rule: #dde3e8;
+  --field: #c3ccd5;
+  --track: #e3e8ec;
+  --hover: #eef2f5;
+  /* 語意色：水、咖啡、殘留 */
+  --water: #2f7fd1;
+  --water-strong: #1f63ac;
+  --water-tint: #dbe9f8;
+  --water-ink: #174a80;
+  --coffee: #7a4a2e;
+  --coffee-tint: #f3ebe5;
+  --slate: #8c98a4;
+  /* 操作、警示、錯誤 */
+  --primary: #5a3521;
+  --primary-hover: #432617;
+  --focus: #2f7fd1;
+  --amber: #a35f12;
+  --amber-ink: #7d4709;
+  --amber-tint: #fbf2e6;
+  --danger: #b42318;
+  --danger-tint: #fdeeec;
+  /* 圖表（app.js 以 getComputedStyle 讀取） */
+  --chart-grid: #e6eaee;
+  --chart-text: #5a6774;
+  --chart-start: #9fc4ea;
+  --stage: #e9edf0;
+  /* 形狀與陰影 */
+  --r-panel: 16px;
+  --r-control: 10px;
+  --r-pill: 999px;
+  --shadow: 0 1px 2px rgb(28 36 48 / .05), 0 6px 20px rgb(28 36 48 / .06);
+  /* 字級：12 / 14 / 16 / 20 / 28 / 44 */
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+  --fs-hero: 44px;
+  /* 圖表繪圖區左右留白（與 app.js chart() 的 left / right 一致） */
   --left: 38px;
   --right: 14px;
-  font: 15px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font: 400 var(--fs-sm)/1.5 system-ui, -apple-system, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
-  background: #f8f9f7;
+  background: var(--bg);
 }
 [hidden] { display: none !important }
 body, h1, h2, h3, p { margin: 0 }
+body { min-height: 100vh }
 .wrap { width: min(1200px, 94%); margin: auto }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
-header { min-height: 78px; border-bottom: 1px solid var(--ink); gap: 16px }
-header p { margin-left: auto; margin-right: 12px; color: var(--muted) }
-h1 { color: var(--pine); font-size: 28px; letter-spacing: -.04em; white-space: nowrap }
-h1 span { color: var(--ink); font-size: 18px; letter-spacing: .05em; margin-left: 4px }
-h2 { font-size: 16px }
-h3 { font-size: 14px }
-.tabs {
+h2 { font-size: var(--fs-md); font-weight: 600 }
+h3 { font-size: var(--fs-sm); font-weight: 600 }
+
+/* ── 頁首：標題、分頁、條件 chip、重置 ───────────────────────────────── */
+header { min-height: 80px; gap: 16px }
+h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; white-space: nowrap; color: var(--ink) }
+h1 span { font-size: var(--fs-md); font-weight: 500; color: var(--muted); margin-left: 6px; letter-spacing: 0 }
+#headerMeta { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap }
+.chip {
   display: inline-flex;
-  border: 1px solid #b6c7bf;
-  border-radius: 3px;
-  background: white;
-  padding: 2px;
-  gap: 2px;
-}
-.tabs button {
-  border: 0;
-  background: transparent;
-  min-height: 34px;
-  padding: 4px 14px;
-  border-radius: 2px;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 12px;
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  font-size: var(--fs-xs);
+  font-weight: 500;
   color: var(--muted);
+  white-space: nowrap;
 }
-.tabs button[aria-selected=true] {
-  background: var(--pine);
-  color: white;
-}
-.tabs button:not([aria-selected=true]):hover {
-  background: var(--mint);
-  color: var(--pine);
-}
-main {
-  display: grid;
-  grid-template-columns: 278px minmax(0, 1fr);
-  gap: 30px;
-  padding: 24px 0;
-  align-items: start;
-}
-form, .psd-sidebar { padding-right: 24px; border-right: 1px solid var(--rule) }
-fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
-button, input { font: inherit; color: inherit; margin: 0; accent-color: var(--pine) }
+
+/* ── 基本控制：按鈕、輸入框 ───────────────────────────────────────────── */
+button, input { font: inherit; color: inherit; margin: 0; accent-color: var(--water) }
 button, input[type=number] {
-  border: 1px solid #b6c7bf;
-  background: white;
-  border-radius: 3px;
-  min-height: 38px;
+  border: 1px solid var(--field);
+  background: var(--panel);
+  border-radius: var(--r-control);
+  min-height: 40px;
 }
-button { cursor: pointer; padding: 5px 12px; color: var(--pine); font-size: 14px; font-weight: 600 }
-button:enabled:hover { background: var(--mint) }
-button:disabled { opacity: .5; cursor: default }
-:focus-visible { outline: 3px solid #197b91; outline-offset: 2px }
-input[type=number] { padding: 4px; width: 100%; min-width: 0; text-align: center; appearance: textfield }
-input::-webkit-inner-spin-button { appearance: none }
-input[aria-invalid=true] { border-color: #973b21; background: #fff4ed }
-input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
-#temperature { width: 76px; font-size: 18px; font-weight: 600 }
-.hint, details, #status, #notice, #psdStatus { font-size: 13px; color: var(--muted) }
-#total, #rate { color: var(--pine); font-weight: 600; font-size: 14px }
-.primary { color: white; background: var(--pine); border-color: var(--pine) }
-.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
-.fields label { font-size: 13px; color: var(--muted) }
-.fields input { display: block; font-size: 16px; margin-top: 5px; color: var(--ink) }
-.actions { margin: 12px 0 }
-.actions button { flex: 1; padding: 4px }
-#remove, .ghost { background: transparent; border-color: transparent }
-.ghost:enabled:hover { background: var(--mint) }
-.full { width: 100%; margin-top: 8px }
-.primary { width: 100%; margin: 18px 0 10px; min-height: 44px }
-.primary:enabled:hover,
-.tabs button[aria-selected=true]:enabled:hover,
-.metric-toggle button[aria-pressed=true]:enabled:hover,
-.photo-zoom-group button[aria-pressed=true]:enabled:hover {
-  background: #0b423b;
-  color: white;
-}
-.tag {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 2px;
-  background: var(--mint);
-  color: var(--pine);
-  white-space: nowrap;
-}
-.tag.custom { background: #f3e2cb; color: #784610 }
-.tag.pending { background: #eef3f0; color: #6d3c0d }
-.psd-range-summary { margin-top: 6px }
-.psd-range-summary.warn {
-  color: #6d3c0d;
-  background: #fdf6ec;
-  border-left: 3px solid var(--gold);
-  padding: 6px 8px;
-}
-.psd-source-name {
-  font-size: 13px;
-  font-weight: 600;
+button {
+  cursor: pointer;
+  padding: 6px 14px;
   color: var(--ink);
-  margin-top: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  transition: background-color .12s, color .12s, border-color .12s;
+}
+button:enabled:hover { background: var(--hover) }
+button:disabled { opacity: .45; cursor: default }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+input[type=number] { padding: 4px 8px; width: 100%; min-width: 0; text-align: center; appearance: textfield; font-size: var(--fs-md) }
+input::-webkit-inner-spin-button { appearance: none }
+input[type=number]:enabled:hover { border-color: var(--slate) }
+input[aria-invalid=true], input[aria-invalid=true]:enabled:hover { border-color: var(--danger); background: var(--danger-tint) }
+input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
+.primary { color: white; background: var(--primary); border-color: var(--primary); min-height: 44px; padding: 8px 20px }
+.primary:enabled:hover { background: var(--primary-hover); border-color: var(--primary-hover) }
+.ghost { background: transparent; border-color: transparent; color: var(--primary) }
+.ghost:enabled:hover { background: var(--hover) }
+.hint, details, #status, #notice, #psdStatus { font-size: var(--fs-xs); color: var(--muted) }
+
+/* 分段控制（沖煮「移開濾杯」radiogroup 用 aria-checked；粒徑「資料來源」、分布占比與影像圖層用
+   aria-pressed；頁首分頁用 aria-selected）：全站共用一套膠囊樣式，選中為軌道上的白色膠囊，
+   刻意與 primary 實心按鈕區隔。 */
+.segmented, .metric-toggle, .tabs {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(72px, auto);
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--track);
+}
+.segmented button, .metric-toggle button, .tabs button {
+  border: 0;
+  min-height: 34px;
+  padding: 4px 16px;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
   white-space: nowrap;
 }
-.mini-bars {
-  display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  align-items: end;
-  gap: 3px;
-  height: 28px;
-  margin: 8px 0 10px;
-  padding-bottom: 2px;
-  border-bottom: 1px solid var(--rule);
+.segmented button:enabled:hover, .metric-toggle button:enabled:hover, .tabs button:enabled:hover { background: transparent; color: var(--ink) }
+.segmented button:is([aria-checked=true], [aria-pressed=true]),
+.metric-toggle button[aria-pressed=true],
+.tabs button[aria-selected=true],
+.metric-toggle button[aria-pressed=true]:enabled:hover,
+.tabs button[aria-selected=true]:enabled:hover,
+.segmented button:is([aria-checked=true], [aria-pressed=true]):enabled:hover {
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(28 36 48 / .12), 0 0 0 1px rgb(28 36 48 / .04);
 }
-.mini-bars span {
-  display: block;
-  background: var(--pine);
-  min-height: 2px;
-  border-radius: 1px 1px 0 0;
+
+/* ── 浮起面板：結果卡、粒徑分布卡、照片預覽卡 ─────────────────────────── */
+section {
+  background: var(--panel);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow);
+  padding: 24px;
 }
-.mini-bars span.empty { background: #dce4e0 }
-.mini-bars span.censored { background: var(--gold) }
-#feedback, #psdFeedback, #photoFeedback { min-height: 64px }
-#status, #psdStatus, #photoStatus { color: var(--pine); font-weight: 600; margin-bottom: 5px; font-size: 13px }
-#status.error, #notice, #psdStatus.error, #photoStatus.error { color: #973b21 }
-section { background: white; padding: 16px 22px; border-top: 2px solid var(--pine) }
-#resultState { margin-right: auto; font-size: 13px; font-weight: 600; color: #884d14 }
-#overlay { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 14px }
-#points { width: 17px; height: 17px }
+main { display: grid; gap: 24px; padding: 8px 0 40px }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
+details { margin-top: 16px }
+summary { cursor: pointer; color: var(--ink); font-weight: 600; font-size: var(--fs-sm); width: fit-content; border-radius: 6px }
+summary:hover { color: var(--primary) }
+details p { margin-top: 8px; max-width: 80ch }
+.disclosure {
+  font-size: var(--fs-xs);
+  color: var(--amber-ink);
+  background: var(--amber-tint);
+  border-radius: var(--r-control);
+  padding: 8px 12px;
+  margin: 0 0 12px;
+}
+.sr-only, #panel-brew #status:not(.error) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#status, #psdStatus, #photoStatus { color: var(--ink); font-weight: 600; margin-bottom: 4px; font-size: var(--fs-xs) }
+#status.error, #notice, #psdStatus.error, #photoStatus.error { color: var(--danger) }
+#feedback, #photoFeedback { min-height: 64px }
+.field-error { color: var(--danger); font-size: var(--fs-xs); font-weight: 600; margin-top: 8px }
+.field-error:empty { display: none }
+
+/* 一般指標列（粒徑、照片共用；沖煮結果卡另見下方） */
 #metrics, #psdMetrics, #photoMetrics {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  margin: 16px 0 18px;
-  min-height: calc(39px + clamp(28px, 3.08vw, 42px));
+  gap: 16px;
+  margin: 16px 0;
 }
-/* 移開濾杯時多一格「濾杯殘留」。 */
-#metrics.removed { grid-template-columns: repeat(6, minmax(0, 1fr)) }
-.metric { color: var(--muted); font-size: 13px; padding-left: 15px; border-left: 1px solid var(--rule) }
-.metric:first-child { padding-left: 0; border-left: 0 }
-.metric strong { display: block; color: var(--ink); font-size: clamp(20px, 2.2vw, 30px); line-height: 1.4; font-weight: 550 }
-.metric small { font-size: 13px; color: var(--pine) }
-.metric small.compare { display: block; color: var(--muted); line-height: 1.35 }
-.metric small.compare span { color: var(--pine); font-weight: 600; white-space: nowrap }
-.disclosure {
-  font-size: 13px;
-  color: #6d3c0d;
-  background: #fdf6ec;
-  border-left: 3px solid var(--gold);
-  padding: 8px 11px;
-  margin: 0 0 12px;
-}
-.timeline-title { border-top: 1px solid var(--rule); padding: 12px 0 8px }
-#timeline, #ticks { margin: 0 var(--right) 0 var(--left); position: relative }
-#timeline { height: 36px; background: #f2f5f2; border-block: 1px solid var(--rule) }
-#timeline button {
-  position: absolute;
-  top: 0;
-  min-height: 34px;
-  padding: 0;
-  background: #f3e2cb;
-  color: #784610;
-  border: 0;
-  border-block: 2px solid var(--gold);
-  border-radius: 0;
-  overflow: hidden;
-  cursor: grab;
-  touch-action: pan-y;
-}
-#timeline button[aria-pressed=true] { background: var(--gold); color: white; z-index: 1 }
-#timeline button:active { cursor: grabbing }
-#timeline button:focus-visible { z-index: 2 }
-/* 移開濾杯時刻：虛線標記，不攔截拖曳。 */
-#timeline.removed::after {
-  content: "";
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  left: var(--remove);
-  border-left: 2px dashed #973b21;
-  pointer-events: none;
-  z-index: 3;
-}
-#ticks { height: 26px; font-size: 12px; color: var(--muted) }
-#ticks span { position: absolute; transform: translateX(-50%); top: 3px }
-#plots > .row { font-size: 14px; gap: 15px; margin: 5px 0 10px }
-#plots label { white-space: nowrap; min-width: 94px; color: var(--pine); font-weight: 600 }
-#cursor { flex: 1; min-width: 0 }
-article + article { margin-top: 12px }
-.legend { display: flex; gap: 18px; font-size: 13px; color: var(--muted); flex-wrap: wrap }
+.metric { color: var(--muted); font-size: var(--fs-xs); min-width: 0 }
+.metric strong { display: block; color: var(--ink); font-size: var(--fs-lg); line-height: 1.3; font-weight: 500 }
+.metric small { font-size: var(--fs-xs); color: var(--muted) }
+
+/* 圖例與圖表 */
+.legend { display: flex; gap: 16px; font-size: var(--fs-xs); color: var(--muted); flex-wrap: wrap }
 .legend b { color: var(--ink); font-weight: 600; display: inline-block; min-width: 5ch; text-align: right }
 .legend span::before {
   content: "";
   display: inline-block;
   width: 14px;
   height: 3px;
-  margin: 0 5px 3px 0;
+  margin: 0 6px 3px 0;
+  border-radius: 2px;
   background: var(--line);
 }
-.inlet, .slurry { --line: var(--gold) }
-.outlet, .server, .psd-normal { --line: var(--pine) }
-.retention { --line: #646387 }
-.psd-censored { --line: var(--gold) }
+.inlet, .slurry { --line: var(--water) }
+.outlet, .server, .psd-normal { --line: var(--coffee) }
+.retention { --line: var(--slate) }
+.psd-censored { --line: var(--amber) }
 .plot { position: relative; margin-top: 4px; cursor: crosshair; touch-action: pan-y }
 canvas { display: block; width: 100%; height: clamp(160px, 21vh, 260px) }
-#psdChart { height: clamp(200px, 27vh, 275px); cursor: pointer }
 .guide {
   position: absolute;
   top: 10px;
@@ -228,168 +222,14 @@ canvas { display: block; width: 100%; height: clamp(160px, 21vh, 260px) }
   pointer-events: none;
 }
 .guide::before { content: ""; position: absolute; left: var(--cursor); height: 100%; border-left: 1px solid var(--ink) }
-details { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 12px }
-summary { cursor: pointer; color: var(--pine); font-weight: 600 }
-details p { margin-top: 8px }
-#notice:not(:empty) { margin: -8px 0 12px }
-
-/* 粒徑分析頁專屬版面 */
-.drop-title { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 4px }
-.psd-apply {
-  border-top: 1px solid var(--rule);
-  margin-top: 16px;
-  padding-top: 14px;
-}
-.psd-apply .hint { margin-top: 6px }
-.psd-apply .primary { margin: 12px 0 6px }
-.metric-toggle {
-  display: inline-flex;
-  border: 1px solid #b6c7bf;
-  border-radius: 3px;
-  background: #f8f9f7;
-  padding: 2px;
-  gap: 2px;
-}
-.metric-toggle button {
-  border: 0;
-  min-height: 32px;
-  padding: 3px 12px;
-  background: transparent;
-  color: var(--muted);
-}
-.metric-toggle button[aria-pressed=true] {
-  background: var(--pine);
-  color: white;
-}
-.psd-chart-box { border-top: 1px solid var(--rule); padding-top: 14px }
-.bin-readout { margin-top: 4px; min-height: 20px; color: var(--ink) }
-.axis-caption { margin-top: 2px; text-align: center }
-.table-wrap {
-  margin-top: 14px;
-  border-top: 1px solid var(--rule);
-  padding-top: 12px;
-  overflow-x: auto;
-}
-table { width: 100%; border-collapse: collapse; font-size: 13px }
-th, td { padding: 6px 8px; border-bottom: 1px solid #e6ece9; text-align: right; white-space: nowrap }
-th:first-child, td:first-child, th:last-child, td:last-child { text-align: left }
-th { color: var(--muted); font-weight: 600; border-bottom-color: var(--rule) }
-tbody tr:hover, tbody tr.active { background: #f2f7f4 }
-tbody tr.empty-bin td { color: var(--muted) }
-.status-pill {
-  display: inline-block;
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 2px;
-  background: #eef3f0;
-  color: var(--muted);
-}
-.status-pill.censored { background: #f3e2cb; color: #784610; font-weight: 600 }
-
-/* 粒徑頁子模式與照片分析工作區 */
-.photo-file-meta { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.photo-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 8px;
-}
-.photo-fields label { font-size: 12px; color: var(--muted) }
-.photo-fields input[type=number] { display: block; margin-top: 4px; font-size: 14px; color: var(--ink) }
-.checkbox-field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 18px;
-  color: var(--ink) !important;
-  cursor: pointer;
-}
-#photoThreshold { width: 76px; font-size: 15px; font-weight: 600 }
-#photoThresholdRange { margin-top: 4px }
-#photoAdvanced { margin: 8px 0 0; padding-top: 6px }
-.photo-toolbar { flex-wrap: wrap; gap: 8px }
-.photo-zoom-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap }
-.photo-zoom-group button { min-height: 34px; padding: 3px 9px; font-size: 13px }
-.photo-zoom-group button[aria-pressed=true] { background: var(--pine); color: white; border-color: var(--pine) }
-#photoZoomLabel { min-width: 44px; text-align: center; font-size: 13px; color: var(--muted) }
-.photo-stage {
-  border: 1px solid var(--rule);
-  background: #eef2ef;
-  border-radius: 3px;
-  overflow: hidden;
-  position: relative;
-}
-#photoCanvas {
-  display: block;
-  width: 100%;
-  height: clamp(320px, 52vh, 540px);
-  cursor: grab;
-  touch-action: none;
-}
-#photoCanvas.tool-draw { cursor: crosshair }
-#photoCanvas.tool-erase { cursor: cell }
-.photo-stage-foot { margin-top: 8px; flex-wrap: wrap; gap: 6px }
-#photoMetrics .metric strong { font-size: clamp(16px, 1.7vw, 22px) }
-
-@media (max-width: 1000px) {
-  main { gap: 16px; grid-template-columns: 245px minmax(0, 1fr) }
-  form, .psd-sidebar { padding-right: 15px }
-  section { padding: 14px }
-  .metric { padding-left: 7px; font-size: 12px }
-  .metric small { font-size: 11px }
-  .legend { gap: 10px }
-}
-@media (max-width: 840px) {
-  main { grid-template-columns: minmax(0, 1fr); padding: 14px 0 }
-  form, .psd-sidebar { border: none; padding: 0 }
-  header { min-height: 66px; flex-wrap: wrap; padding: 10px 0; row-gap: 8px }
-  header p { margin-left: 0; margin-right: auto }
-  #feedback, #psdFeedback { min-height: 44px }
-  .actions { margin: 8px 0 }
-  .primary { margin: 8px 0 }
-  #timeline button { cursor: pointer }
-  .metric strong { font-size: 20px }
-  #metrics, #psdMetrics, #photoMetrics { margin: 10px 0; min-height: 64px }
-  #notice:not(:empty) { margin: 0 0 10px }
-  canvas { height: 185px }
-  #psdChart { height: 210px }
-  #photoCanvas { height: 300px }
-}
-@media (max-width: 580px) {
-  header { flex-wrap: wrap; gap: 6px; padding: 10px 0 }
-  h1 { font-size: 23px }
-  h1 span { font-size: 16px }
-  .tabs { order: 2; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr }
-  header p { order: 1; flex-basis: 100%; margin: 0; font-size: 13px }
-  section { padding: 12px 8px }
-  #mode { font-size: 14px }
-  #resultState { font-size: 12px }
-  #overlay { font-size: 12px; gap: 4px }
-  #metrics, #psdMetrics { min-height: 74px }
-  .metric { padding-left: 4px; font-size: 11px }
-  .metric strong { font-size: 17px }
-  .metric small { font-size: 11px; display: block }
-  .metric small span { display: block }
-  article .row { display: block }
-  .legend { margin-top: 4px; justify-content: space-between; gap: 3px; font-size: 12px }
-  .legend span::before { width: 9px; margin-right: 3px }
-  #timeline button { font-size: 12px }
-  #ticks { font-size: 11px }
-  input[type=number], .actions button, .tabs button, .metric-toggle button { min-height: 44px }
-}
-@media (max-width: 360px) {
-  #mode { font-size: 12px }
-  #resultState { font-size: 11px }
-  #metrics, #metrics.removed, #psdMetrics, #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px }
-  .metric:nth-child(4) { border: 0; padding: 0 }
-}
+article + article { margin-top: 16px }
 
 /* === 沖煮模擬 版面 === */
-/* What：沖煮分頁改為單欄：條件列 → 配方時間軸 → 結果卡 → 圖表。
+/* What：沖煮分頁為單欄：條件列 → 配方時間軸（皆在底色上）→ 結果卡（唯一浮起面板）→ 圖表。
    Why：設計文件「沖煮模擬」— 時間軸是唯一的配方編輯器，結果卡主指標是唯一重點，本屏不設主按鈕。 */
 #panel-brew {
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 16px;
   --icon-volume: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z'/%3E%3Cpath d='M17 10h1.5a2.5 2.5 0 0 1 0 5H17'/%3E%3Cpath d='M8 3v2M12 3v2'/%3E%3C/svg%3E");
   --icon-tds: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 3c3.5 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.5-6.5 6-11z'/%3E%3Cpath d='M7 15h10' /%3E%3Cpath d='M7.5 17.5h9' stroke-width='3'/%3E%3C/svg%3E");
   --icon-ey: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='8' opacity='.35'/%3E%3Cpath d='M12 4a8 8 0 0 1 7.6 10.5'/%3E%3Cpath d='M9.5 14.5l5-5'/%3E%3Ccircle cx='9.5' cy='9.5' r='.8'/%3E%3Ccircle cx='14.5' cy='14.5' r='.8'/%3E%3C/svg%3E");
@@ -398,67 +238,90 @@ tbody tr.empty-bin td { color: var(--muted) }
   --icon-left_in_dripper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M3 5h18l-7 11h-4z'/%3E%3Cpath d='M10 19h4'/%3E%3C/svg%3E");
 }
 #panel-brew #recipe { padding: 0; border: 0 }
-.sr-only, #panel-brew #status:not(.error) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 
-/* 條件列：水溫、粒徑來源、移開濾杯，權重低於時間軸與結果卡。 */
-.brew-conditions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 34px; padding: 0 2px }
+/* 條件列：水溫、粒徑來源、移開濾杯，直接放在底色上，權重低於時間軸與結果卡。 */
+.brew-conditions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 40px }
 .cond { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.cond-label { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap }
-.temp-input { white-space: nowrap }
-.cond-water #slider { width: 130px; margin: 0 }
+.cond-label { font-size: var(--fs-xs); font-weight: 500; color: var(--muted); white-space: nowrap; margin-right: 4px }
+.temp-input { white-space: nowrap; color: var(--muted) }
+#temperature { width: 72px; font-size: var(--fs-md); font-weight: 600; color: var(--ink) }
+.cond-water #slider { width: 128px; margin: 0 }
 .psd-source {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   font-weight: 600;
   color: var(--ink);
   max-width: 320px;
 }
-.psd-source .psd-source-name { margin: 0; font-size: 14px }
+.psd-source-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psd-source .psd-source-name { margin: 0 }
 .psd-badge { color: var(--muted); font-weight: 500 }
 .psd-badge::before { content: "（" }
 .psd-badge::after { content: "）" }
-.psd-badge.custom { color: #784610; font-weight: 600 }
-.psd-source .mini-bars { width: 74px; height: 22px; margin: 0; flex: none }
-#revertBrewPsd { font-size: 13px; min-height: 34px }
-.segmented {
-  display: inline-flex;
-  border: 1px solid #b6c7bf;
-  border-radius: 3px;
-  background: white;
-  padding: 2px;
+.psd-badge.custom { color: var(--coffee); font-weight: 600 }
+.mini-bars {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  align-items: end;
   gap: 2px;
+  height: 28px;
 }
-.segmented button { border: 0; min-height: 32px; padding: 3px 12px; background: transparent; color: var(--muted) }
-.segmented button[aria-checked=true] { background: var(--pine); color: white }
-.segmented button[aria-checked=true]:enabled:hover { background: #0b423b; color: white }
-.remove-field { display: flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap }
-.remove-field input { width: 76px; font-size: 16px }
-.field-error { color: #973b21; font-size: 13px; font-weight: 600; margin-top: 6px }
-.field-error:empty { display: none }
+.mini-bars span { display: block; background: var(--coffee); min-height: 2px; border-radius: 2px 2px 0 0 }
+.mini-bars span.empty { background: var(--track) }
+.mini-bars span.censored { background: var(--amber) }
+.psd-source .mini-bars { width: 72px; height: 22px; margin: 0; flex: none }
+#revertBrewPsd { font-size: var(--fs-xs); min-height: 34px }
+.remove-field { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap }
+.remove-field input { width: 72px; color: var(--ink) }
 
-/* 配方時間軸：段落區塊寬度＝持續時間，區塊內標註水量；左右把手可調開始與結束。 */
-.recipe-editor { background: white; padding: 14px 22px 12px; margin-top: 12px; border-top: 2px solid var(--pine) }
-#panel-brew .timeline-title { border-top: 0; padding: 0 0 6px }
-#panel-brew .timeline-title h2 { font-size: 16px }
+/* 配方時間軸：淺色圓角底軌上的藍色注水塊（寬度＝持續時間，塊內標註水量），
+   左右把手可調開始與結束；移開濾杯為咖啡色標記。 */
+.recipe-editor { margin-top: 24px }
+.timeline-title { padding: 0 0 8px }
+#total { color: var(--muted); font-weight: 500; font-size: var(--fs-xs) }
+#rate { color: var(--water-ink); font-weight: 600; font-size: var(--fs-sm) }
 .timeline-wrap { position: relative; margin: 0 var(--right) 0 var(--left); padding-top: 24px }
-#panel-brew #timeline { margin: 0; height: 54px }
+#timeline, #ticks { margin: 0 var(--right) 0 var(--left); position: relative }
+#panel-brew #timeline {
+  margin: 0;
+  height: 60px;
+  border-radius: 14px;
+  background: var(--track);
+  box-shadow: inset 0 1px 2px rgb(28 36 48 / .08);
+}
+#timeline button {
+  position: absolute;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
+}
 #panel-brew #timeline button.pour {
+  top: 4px;
   min-height: 52px;
   height: 52px;
   display: grid;
   place-items: center;
-  font-size: 13px;
+  padding: 0;
+  border: 1px solid rgb(47 127 209 / .45);
+  border-radius: 10px;
+  background: var(--water-tint);
+  color: var(--water-ink);
+  font-size: var(--fs-xs);
   font-weight: 600;
-  border-inline: 1px solid #e7cfae;
 }
+#panel-brew #timeline button.pour:enabled:hover { background: #c9def5 }
+#panel-brew #timeline button.pour[aria-pressed=true] { background: var(--water-strong); border-color: var(--water-strong); color: white; z-index: 1 }
+#timeline button:active { cursor: grabbing }
+#timeline button:focus-visible { z-index: 2 }
 #timeline .pour { container-type: inline-size }
 #timeline .pour span { pointer-events: none; white-space: nowrap }
 /* 區塊太窄放不下水量時不顯示截斷的數字；水量仍在可存取名稱、tooltip 與下方欄位。 */
@@ -467,77 +330,105 @@ tbody tr.empty-bin td { color: var(--muted) }
 #timeline .pour::after {
   content: "";
   position: absolute;
-  top: 14px;
-  bottom: 14px;
+  top: 16px;
+  bottom: 16px;
   width: 8px;
   cursor: ew-resize;
-  opacity: .55;
+  opacity: .5;
   background: linear-gradient(to right, transparent 2px, currentColor 2px 3px, transparent 3px 5px, currentColor 5px 6px, transparent 6px);
 }
-#timeline .pour::before { left: 0 }
-#timeline .pour::after { right: 0 }
-#timeline .pour.invalid { background: #fff4ed; color: #973b21; border-block-color: #973b21; text-decoration: underline wavy #c5512a }
-#panel-brew #timeline.removed::after { top: -24px }
+#timeline .pour::before { left: 1px }
+#timeline .pour::after { right: 1px }
+#panel-brew #timeline button.pour.invalid { background: var(--danger-tint); color: var(--danger); border-color: var(--danger); text-decoration: underline wavy var(--danger) }
+/* 無效段落的佔位區塊（app.js INVALID_BAR_S）在窄螢幕仍保留可點選寬度。 */
+#panel-brew #timeline button.pour.invalid { min-width: 28px }
+/* 移開濾杯時刻：咖啡色虛線標記，不攔截拖曳。 */
+#timeline.removed::after {
+  content: "";
+  position: absolute;
+  top: -24px;
+  bottom: -6px;
+  left: var(--remove);
+  border-left: 2px dashed var(--coffee);
+  pointer-events: none;
+  z-index: 3;
+}
 #add {
   position: absolute;
-  top: 35px;
+  top: 38px;
   width: 32px;
   height: 32px;
   min-height: 32px;
   padding: 0;
   border-radius: 50%;
+  border-color: rgb(47 127 209 / .6);
+  color: var(--water-strong);
   font-size: 18px;
   line-height: 1;
   transform: translateX(8px);
   z-index: 2;
 }
-#add.at-end { top: 0; width: 22px; height: 22px; min-height: 22px; font-size: 14px; transform: translateX(-50%) }
+#add:enabled:hover { background: var(--water-tint) }
+#add.at-end { top: 0; width: 22px; height: 22px; min-height: 22px; font-size: var(--fs-sm); transform: translateX(-50%) }
 #removeMarker {
   position: absolute;
   top: 0;
   min-height: 20px;
   height: 20px;
-  padding: 0 7px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 2px;
-  background: #973b21;
+  border-radius: var(--r-pill);
+  background: var(--coffee);
   color: white;
-  font-size: 12px;
+  font-size: var(--fs-xs);
+  line-height: 20px;
   transform: translateX(-50%);
   cursor: ew-resize;
   touch-action: none;
   z-index: 4;
 }
-#removeMarker:enabled:hover { background: #7a2e19 }
-.pour-editor { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; margin-top: 2px }
-.pour-name { min-width: 160px; font-size: 14px; padding-bottom: 9px }
+#removeMarker:enabled:hover { background: var(--primary) }
+#ticks { height: 26px; font-size: var(--fs-xs); color: var(--muted) }
+#ticks span { position: absolute; transform: translateX(-50%); top: 4px }
+.pour-editor { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px }
+.pour-name { min-width: 160px; font-size: var(--fs-sm); padding-bottom: 10px }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+.fields label { font-size: var(--fs-xs); color: var(--muted) }
+.fields input { display: block; margin-top: 4px; color: var(--ink) }
 .pour-editor .fields { flex: 1; max-width: 420px }
-#remove { color: #973b21; min-width: 96px }
+#remove { color: var(--danger); min-width: 96px; background: transparent; border-color: transparent }
+#remove:enabled:hover { background: var(--danger-tint) }
 
-/* 結果卡：主指標杯量、TDS、萃取率大字；次指標停流、杯溫（與濾杯殘留）小字。 */
+/* 結果卡：主指標杯量、TDS、萃取率大字細字重；次指標停流、杯溫（與濾杯殘留）小字，以一條分隔歸組。 */
 #results { min-height: 150px }
+.results-head { gap: 16px }
+#mode { font-size: var(--fs-md) }
+#resultState { margin-right: auto; font-size: var(--fs-xs); font-weight: 600; color: var(--amber-ink) }
+#overlay { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: var(--fs-sm); color: var(--muted) }
+#points { width: 16px; height: 16px }
 #panel-brew #feedback { min-height: 0 }
 #panel-brew #feedback:has(#status.error) {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 10px;
-  padding: 6px 6px 6px 11px;
-  background: #fff4ed;
-  border-left: 3px solid #973b21;
+  margin-top: 12px;
+  padding: 8px 8px 8px 16px;
+  background: var(--danger-tint);
+  border-radius: var(--r-control);
 }
 #panel-brew #feedback #status { margin: 0 }
 #retry { flex: none; margin-left: auto }
 #panel-brew #metrics,
 #panel-brew #metrics.removed {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(170px, .95fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(190px, .95fr);
   grid-template-areas:
     "volume tds ey stop"
     "volume tds ey cup_temp"
     "volume tds ey left_in_dripper";
   align-items: start;
-  row-gap: 6px;
-  margin: 14px 0 16px;
+  gap: 8px 24px;
+  margin: 24px 0;
+  min-height: 112px;
 }
 #metrics .metric {
   --pad: 0px;
@@ -545,14 +436,11 @@ tbody tr.empty-bin td { color: var(--muted) }
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: end;
-  column-gap: 10px;
+  column-gap: 12px;
   padding-left: var(--pad);
-  border-left: 0;
 }
-#metrics .metric[data-key=tds], #metrics .metric[data-key=ey], #metrics .metric.minor {
-  --pad: 15px;
-  border-left: 1px solid var(--rule);
-}
+/* 唯一保留的分隔：主指標組與次指標組之間。 */
+#metrics .metric.minor { --pad: 24px; border-left: 1px solid var(--rule) }
 #metrics [data-key=volume] { grid-area: volume }
 #metrics [data-key=tds] { grid-area: tds }
 #metrics [data-key=ey] { grid-area: ey }
@@ -563,8 +451,8 @@ tbody tr.empty-bin td { color: var(--muted) }
 #metrics .metric::before {
   content: attr(data-label);
   grid-column: 1 / -1;
-  padding-left: 21px;
-  font-size: 13px;
+  padding-left: 22px;
+  font-size: var(--fs-xs);
   line-height: 18px;
   color: var(--muted);
   white-space: nowrap;
@@ -576,42 +464,45 @@ tbody tr.empty-bin td { color: var(--muted) }
   left: var(--pad);
   width: 16px;
   height: 16px;
-  background: var(--pine);
+  background: var(--slate);
   -webkit-mask: var(--icon) center / contain no-repeat;
   mask: var(--icon) center / contain no-repeat;
 }
+#metrics .metric.lead::after { background: var(--coffee) }
 #metrics [data-key=volume] { --icon: var(--icon-volume) }
 #metrics [data-key=tds] { --icon: var(--icon-tds) }
 #metrics [data-key=ey] { --icon: var(--icon-ey) }
 #metrics [data-key=stop] { --icon: var(--icon-stop) }
 #metrics [data-key=cup_temp] { --icon: var(--icon-cup_temp) }
 #metrics [data-key=left_in_dripper] { --icon: var(--icon-left_in_dripper) }
-#metrics .metric strong { font-size: 18px; line-height: 1.25; font-weight: 600 }
-#metrics .metric.lead strong { font-size: clamp(30px, 3.1vw, 42px); line-height: 1.15; margin-top: 4px }
-#metrics .metric small { display: block; font-size: 13px; color: var(--muted) }
-#metrics .metric small span { color: var(--pine); font-weight: 600 }
-#metrics .metric small.compare { grid-column: 1 / -1; margin-top: 2px }
-/* 自訂模式：「基準杯（實測）｜這杯」左右並列、底線對齊（規則 3）。 */
+#metrics .metric strong { font-size: var(--fs-md); line-height: 1.25; font-weight: 600 }
+#metrics .metric.lead strong { font-size: clamp(32px, 3.1vw, 44px); line-height: 1.1; margin-top: 8px; font-weight: 300; letter-spacing: -.02em; color: var(--coffee) }
+#metrics .metric small { display: block; font-size: var(--fs-xs); color: var(--muted) }
+#metrics .metric small span { color: var(--ink); font-weight: 600 }
+#metrics .metric small.compare { grid-column: 1 / -1; margin-top: 4px }
+/* 自訂模式：「基準杯（實測）｜這杯」左右並列、底線對齊，主次指標同一套標示（規則 3）。 */
 #metrics .metric.paired { grid-template-columns: auto minmax(0, 1fr) }
-#metrics .metric.paired .ref { grid-column: 1; grid-row: 2; font-size: 18px; font-weight: 600; color: var(--muted); line-height: 1.25 }
+#metrics .metric.paired .ref { grid-column: 1; grid-row: 2; font-size: var(--fs-lg); font-weight: 400; color: var(--muted); line-height: 1.25 }
 #metrics .metric.paired strong { grid-column: 2; grid-row: 2 }
 #metrics .metric.paired .compare { grid-row: 3 }
-#metrics .metric.lead.paired .ref::before,
-#metrics .metric.lead.paired strong::before {
+#metrics .metric.paired .ref::before,
+#metrics .metric.paired strong::before {
   display: block;
   font-size: 11px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.5;
+  letter-spacing: 0;
   color: var(--muted);
 }
-#metrics .metric.lead.paired .ref::before { content: "基準杯（實測）" }
-#metrics .metric.lead.paired strong::before { content: "這杯" }
+#metrics .metric.paired .ref::before { content: "基準杯（實測）" }
+#metrics .metric.paired strong::before { content: "這杯" }
 /* 次指標同一列：標籤｜基準｜這杯（與主指標同為左基準、右這杯）。 */
-#metrics .metric.minor { grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline }
+#metrics .metric.minor { grid-template-columns: minmax(0, 1fr) auto auto; align-items: end }
 #metrics .metric.minor::before { grid-column: 1 }
-#metrics .metric.minor.paired .ref { grid-column: 2; grid-row: 1; font-size: 15px }
-#metrics .metric.minor.paired .ref::after { content: "｜"; margin-left: 4px; font-weight: 400; color: var(--rule) }
-#metrics .metric.minor.paired strong { grid-column: 3; grid-row: 1 }
+/* 並排時標籤與數值同在底線，圖示跟著標籤靠底。 */
+#metrics .metric.minor.paired::after { top: auto; bottom: 3px }
+#metrics .metric.minor.paired .ref { grid-column: 2; grid-row: 1; font-size: var(--fs-sm); text-align: right }
+#metrics .metric.minor.paired strong { grid-column: 3; grid-row: 1; text-align: right; min-width: 6ch }
 #metrics .metric.minor small:not(.compare):not(.ref) { grid-column: 3; grid-row: 2; text-align: right }
 #metrics .metric.minor .compare { grid-row: auto }
 /* 「—」旁的資訊圖示，原因以 tooltip 顯示（滑過或聚焦）。 */
@@ -619,53 +510,324 @@ tbody tr.empty-bin td { color: var(--muted) }
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   margin-left: 6px;
   vertical-align: middle;
-  border: 1.5px solid var(--gold);
+  border: 1.5px solid var(--amber);
   border-radius: 50%;
-  color: var(--gold);
+  color: var(--amber-ink);
   font: italic 700 11px/1 Georgia, serif;
+  letter-spacing: 0;
   cursor: help;
 }
 #metrics .info:hover::after, #metrics .info:focus-visible::after {
   content: attr(data-tip);
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
   width: 220px;
-  padding: 7px 9px;
+  padding: 8px 12px;
   background: var(--ink);
   color: white;
-  font: 400 12px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
-  border-radius: 3px;
+  font: 400 var(--fs-xs)/1.5 system-ui, -apple-system, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif;
+  border-radius: 8px;
   z-index: 10;
   white-space: normal;
 }
 #metrics [data-key=ey] .info:hover::after, #metrics [data-key=ey] .info:focus-visible::after { left: auto; right: -8px; transform: none }
+#readingNotes { margin-top: 24px }
 #readingNotes .disclosure { margin: 8px 0 0 }
 
-/* 載入：首次載入顯示骨架；重算或輸入錯誤時保留上一份結果並降低不透明度，版面不跳動。 */
-#results.loading #metrics {
-  min-height: 92px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, #eef2ef 0 30%, #f6f8f6 45%, #eef2ef 60%) 0 0 / 300% 100%;
-  animation: brew-skeleton 1.4s linear infinite;
-}
-#results.loading #mode:empty::before { content: ""; display: block; width: 220px; height: 18px; background: #eef2ef; border-radius: 2px }
-#results.loading canvas { background: #f2f5f2 }
+/* 圖表區 */
+#plots > .row { font-size: var(--fs-sm); gap: 16px; margin: 0 0 12px }
+#plots label { white-space: nowrap; min-width: 96px; color: var(--ink); font-weight: 600 }
+#cursor { flex: 1; min-width: 0 }
+
+/* 載入：首次載入顯示靜態骨架；重算或輸入錯誤時保留上一份結果並降低不透明度，版面不跳動。 */
+#results.loading #metrics { border-radius: var(--r-control); background: var(--hover) }
+#results.loading #mode:empty::before { content: ""; display: block; width: 220px; height: 20px; background: var(--hover); border-radius: 6px }
+#results.loading canvas { background: var(--hover); border-radius: 8px }
 #results.loading .guide, #inputs:disabled #add { visibility: hidden }
-#results.loading:has(#status.error) #metrics { animation: none }
-@keyframes brew-skeleton { to { background-position: -150% 0 } }
 #metrics, #plots, #brewSummary { transition: opacity .15s }
 #panel-brew:has(#resultState:not(:empty)) :is(#metrics, #plots, #brewSummary) { opacity: .45 }
-#resultState { margin-right: auto }
+/* 全站唯一的動畫：重算後主指標數字淡入。 */
+#metrics .metric.lead strong { animation: value-in .28s ease-out }
+@keyframes value-in { from { opacity: 0 } }
 
-/* 手機版頂部固定結果列。 */
+/* 手機版頂部固定結果列（桌面版隱藏）。 */
 #brewSummary { display: none }
+
+/* === 粒徑分析 版面 === */
+/* What: 粒徑分頁為單欄：資料來源分段控制 → 分布卡（來源列 → 指標 → 分布圖 → 套用列 → 揭露）。
+   Why: 依 docs/design.md，分布圖為唯一重點、每個狀態只有一個主按鈕；本區段只作用於 #panel-psd。 */
+#panel-psd { display: block; padding: 8px 0 40px }
+#panel-psd .primary { width: auto; margin: 0 }
+.psd-source-switch { grid-auto-columns: minmax(84px, 1fr); margin-bottom: 16px }
+.drop-title { font-size: var(--fs-md); font-weight: 600; color: var(--ink) }
+
+/* 來源列與空狀態 */
+.psd-drop { border-radius: var(--r-control) }
+.psd-drop.dragover { outline: 2px dashed var(--water); outline-offset: 8px; background: var(--water-tint) }
+.psd-source-row { align-items: flex-start; gap: 12px; min-height: 44px }
+.psd-source-text { min-width: 0 }
+#psdSourceLine { font-size: var(--fs-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#psdStatus { margin: 4px 0 0; font-weight: 500 }
+#psdStatus:empty { display: none }
+#psdPick { margin: 0; width: auto; flex: none }
+.psd-empty {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 72px 16px;
+  margin-top: 16px;
+  border: 1.5px dashed var(--field);
+  border-radius: var(--r-control);
+  background: var(--bg);
+}
+
+/* 指標列：d32、Dv50 為主（大字）；顆粒數、比例尺、偵測下限為次 */
+#panel-psd #psdMetrics {
+  grid-template-columns: 1.4fr 1.4fr 1fr 1fr 1fr;
+  margin: 24px 0;
+  align-items: end;
+}
+#psdMetrics .metric strong { font-size: var(--fs-md); font-weight: 600 }
+#psdMetrics .metric.major strong { font-size: clamp(28px, 2.8vw, 44px); font-weight: 300; letter-spacing: -.02em; color: var(--coffee); line-height: 1.15 }
+#psdMetrics .metric small { display: block; line-height: 1.4 }
+
+/* 分布圖 */
+.psd-chart-box { position: relative }
+.psd-chart-head { flex-wrap: wrap }
+.psd-chart-sub { margin-top: 8px; align-items: baseline; flex-wrap: wrap }
+.bin-readout { margin: 0; min-height: 20px; color: var(--ink) }
+.psd-chart-sub .bin-readout { flex: 1 1 320px }
+.axis-caption { margin-top: 4px; text-align: center }
+#psdChart { height: clamp(200px, 27vh, 275px); cursor: pointer }
+#panel-psd .legend .psd-censored::before {
+  height: 10px;
+  margin-bottom: -1px;
+  background: repeating-linear-gradient(135deg, rgb(163 95 18 / .55) 0 1.5px, rgb(163 95 18 / .12) 1.5px 5px);
+  border: 1px solid rgb(163 95 18 / .5);
+}
+#psdView.loading #psdMetrics, #psdView.loading canvas { opacity: .18 }
+#psdView.loading .psd-chart-box::after {
+  content: "解析中…";
+  position: absolute;
+  inset: 45% 0 auto;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+/* 套用列：一行重點限制 + 狀態 + 次按鈕 + 主按鈕，固定在圖下方 */
+.psd-apply {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+#psdApplyKey { margin: 0 auto 0 0 }
+.psd-apply-state { font-size: var(--fs-xs); font-weight: 600; color: var(--ink); margin-left: auto }
+.psd-apply-state.custom { color: var(--coffee) }
+.psd-apply-state.pending { color: var(--amber-ink) }
+#psdApplyKey:not([hidden]) + .psd-apply-state { margin-left: 0 }
+#revertPsd { width: auto; margin: 0 }
+.psd-range-summary { margin-top: 8px }
+.psd-range-summary.warn {
+  color: var(--amber-ink);
+  background: var(--amber-tint);
+  border-radius: var(--r-control);
+  padding: 8px 12px;
+}
+
+/* 揭露 */
+#psdView details p { font-size: var(--fs-xs); color: var(--ink) }
+#psdView details p + p { margin-top: 8px }
+.table-wrap { margin-top: 8px; overflow-x: auto }
+table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs) }
+th, td { padding: 8px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap }
+th:first-child, td:first-child, th:last-child, td:last-child { text-align: left }
+th { color: var(--muted); font-weight: 600 }
+tbody tr:hover, tbody tr.active { background: var(--hover) }
+tbody tr.empty-bin td { color: var(--muted) }
+.status-pill {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--hover);
+  color: var(--muted);
+}
+.status-pill.censored { background: var(--amber-tint); color: var(--amber-ink); font-weight: 600 }
+.psd-calc-flag { color: var(--amber-ink); font-weight: 600 }
+
+/* 照片分析：步驟條 → 工具列 → 預覽（即拖放區）→ 目前步驟控制列 */
+.stepper {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.step { min-width: 0; position: relative; padding-bottom: 6px }
+.step::after { content: ""; position: absolute; inset: auto 0 0; height: 4px; border-radius: var(--r-pill); background: var(--track) }
+.step.current::after { background: var(--primary) }
+.step.done::after { background: var(--slate) }
+.step button, .step .step-todo {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 4px;
+  min-height: 40px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step .step-todo { color: var(--muted); font-weight: 500 }
+.step.current button { color: var(--ink) }
+.step.done button { color: var(--ink); font-weight: 500 }
+.step b {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  border-radius: 50%;
+  font-size: var(--fs-xs);
+  border: 1px solid currentColor;
+}
+.step.current b { background: var(--primary); border-color: var(--primary); color: white }
+.step small { color: var(--muted); font-weight: 500; margin-left: 4px }
+.photo-toolbar { flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
+.photo-file { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto }
+.photo-file-meta { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#photoRepick { padding: 4px 8px; min-height: 34px; font-size: var(--fs-xs) }
+.photo-zoom-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap }
+.photo-zoom-group button { min-height: 34px; padding: 4px 10px; font-size: var(--fs-xs) }
+#photoZoomLabel { min-width: 44px; text-align: center; font-size: var(--fs-xs); color: var(--muted) }
+/* 工具切換鈕（移動、畫參考線、圈選 ROI、移除誤判）選中：淺藍底加邊框，與實心主按鈕明顯不同。 */
+.photo-zoom-group button[aria-pressed=true],
+.photo-zoom-group button[aria-pressed=true]:enabled:hover,
+.tool[aria-pressed=true],
+.tool[aria-pressed=true]:enabled:hover {
+  background: var(--water-tint);
+  color: var(--water-ink);
+  border-color: var(--water);
+  box-shadow: inset 0 0 0 1px var(--water);
+}
+.photo-stage {
+  background: var(--stage);
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+}
+#photoCanvas {
+  display: block;
+  width: 100%;
+  height: clamp(320px, 52vh, 540px);
+  cursor: grab;
+  touch-action: none;
+}
+/* 預覽卡 overflow: hidden 會裁掉外框，畫布焦點框改畫在內側。 */
+#photoCanvas:focus-visible { outline-offset: -3px }
+#photoCanvas.tool-draw { cursor: crosshair }
+#photoCanvas.tool-erase { cursor: cell }
+#photoDropzone.dragover { outline: 2px dashed var(--water); outline-offset: -8px }
+.photo-empty, .photo-busy {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+}
+.photo-empty { border: 1.5px dashed var(--field); border-radius: var(--r-control); margin: 12px }
+#panel-psd #photoPick { margin: 0; width: auto }
+.photo-busy { background: rgb(233 237 240 / .75); color: var(--ink); font-weight: 600; font-size: var(--fs-sm) }
+.photo-busy span::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0 8px -2px 0;
+  border: 2px solid var(--primary);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: photo-spin .8s linear infinite;
+}
+@keyframes photo-spin { to { transform: rotate(360deg) } }
+.photo-stage-foot { margin-top: 8px; flex-wrap: wrap; gap: 8px }
+#panel-psd #photoMetrics { margin: 16px 0 4px }
+#photoMetrics .metric strong { font-size: var(--fs-md); font-weight: 600 }
+.photo-step-panel {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.photo-step-panel[hidden] { display: none }
+.photo-step-panel > label { font-size: var(--fs-xs); color: var(--muted) }
+.photo-step-panel > label input[type=number] { display: block; width: 120px; margin-top: 4px; font-size: var(--fs-sm); color: var(--ink) }
+#panel-psd .photo-step-panel > .primary { margin-left: auto }
+.photo-step-panel .hint { align-self: center }
+#panel-psd #photoThreshold { width: 80px; align-self: center; font-weight: 600 }
+#panel-psd #photoThresholdRange { width: auto; flex: 1 1 180px; margin: 0; align-self: center }
+#panel-psd #photoAdvanced { flex-basis: 100%; margin: 0; padding-top: 4px }
+#photoPanel3 > label[for=photoThreshold] { align-self: center; color: var(--ink); font-weight: 600; font-size: var(--fs-sm) }
+#photoPanel4 input[type=range] { width: 140px; align-self: center }
+.tool { display: inline-flex; align-items: center; gap: 6px }
+.tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5 }
+.photo-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.photo-fields label { font-size: var(--fs-xs); color: var(--muted) }
+.photo-fields input[type=number] { display: block; margin-top: 4px; font-size: var(--fs-sm); color: var(--ink) }
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 18px;
+  color: var(--ink) !important;
+  cursor: pointer;
+}
+#photoFeedback { min-height: 28px; margin-top: 8px }
+#photoStatus:empty { display: none }
+
+/* ── 響應式 ─────────────────────────────────────────────────────────── */
+@media (max-width: 1000px) {
+  section { padding: 20px }
+  .brew-conditions { gap: 12px 24px }
+  .legend { gap: 12px }
+  #metrics .metric.minor { --pad: 16px }
+  #panel-brew #metrics, #panel-brew #metrics.removed { column-gap: 16px }
+}
 @media (max-width: 840px) {
+  main { padding: 8px 0 24px; gap: 16px }
+  header { min-height: 64px; flex-wrap: wrap; padding: 12px 0; row-gap: 8px }
+  #headerMeta { margin-left: 0; margin-right: auto }
+  #feedback { min-height: 44px }
+  #timeline button { cursor: pointer }
+  canvas { height: 185px }
+  #psdChart { height: 210px }
+  #photoCanvas { height: 300px }
+
   #brewSummary {
     display: flex;
     justify-content: space-between;
@@ -673,21 +835,21 @@ tbody tr.empty-bin td { color: var(--muted) }
     position: sticky;
     top: 0;
     z-index: 6;
-    margin: -14px 0 0;
-    padding: 8px 10px;
-    background: white;
-    border-bottom: 2px solid var(--pine);
-    font-size: 12px;
+    margin: -8px 0 0;
+    padding: 8px 16px;
+    background: var(--panel);
+    border-radius: 0 0 12px 12px;
+    font-size: var(--fs-xs);
     color: var(--muted);
-    box-shadow: 0 2px 6px rgb(32 48 45 / .08);
+    box-shadow: 0 4px 12px rgb(28 36 48 / .08);
   }
-  #brewSummary b { color: var(--ink); font-size: 16px; font-weight: 650 }
-  .brew-conditions { flex-direction: column; align-items: stretch; gap: 10px }
-  .cond { gap: 10px }
-  .cond-label { min-width: 58px }
+  #brewSummary b { color: var(--coffee); font-size: var(--fs-md); font-weight: 600 }
+  .brew-conditions { flex-direction: column; align-items: stretch; gap: 12px }
+  .cond { gap: 8px }
+  .cond-label { min-width: 60px }
   .cond-water #slider { flex: 1; width: auto }
   .psd-source { flex: 1; max-width: none; justify-content: space-between }
-  .recipe-editor { padding: 12px 8px 10px; margin-top: 4px }
+  .recipe-editor { margin-top: 16px }
   #timeline .pour::before, #timeline .pour::after { display: none }
   #panel-brew #timeline button.pour { cursor: pointer }
   .pour-editor { align-items: stretch }
@@ -698,243 +860,70 @@ tbody tr.empty-bin td { color: var(--muted) }
   #panel-brew #metrics.removed {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-areas: "volume tds ey" "stop cup_temp left_in_dripper";
-    row-gap: 12px;
-    margin: 10px 0;
+    gap: 16px 12px;
+    margin: 16px 0;
   }
-  #metrics .metric.minor[data-key=stop] { --pad: 0px; border-left: 0 }
-  #metrics .metric.minor { grid-template-columns: auto minmax(0, 1fr); align-items: end }
+  #metrics .metric.minor, #metrics .metric.minor[data-key=stop] { --pad: 0px; border-left: 0 }
+  #metrics .metric.minor { grid-template-columns: auto minmax(0, 1fr); align-items: end; padding-top: 12px; border-top: 1px solid var(--rule) }
   #metrics .metric.minor::before { grid-column: 1 / -1 }
-  #metrics .metric.minor.paired .ref { grid-column: 1; grid-row: 2 }
-  #metrics .metric.minor.paired strong { grid-column: 2; grid-row: 2 }
-  #metrics .metric.minor strong { grid-column: 1; grid-row: 2 }
+  #metrics .metric.minor::after, #metrics .metric.minor.paired::after { top: 13px; bottom: auto }
+  #metrics .metric.minor.paired .ref { grid-column: 1; grid-row: 2; text-align: left }
+  #metrics .metric.minor.paired strong { grid-column: 2; grid-row: 2; text-align: left; min-width: 0 }
+  #metrics .metric.minor strong { grid-column: 1; grid-row: 2; text-align: left }
   #metrics .metric.minor small:not(.compare):not(.ref) { grid-column: 1 / -1; grid-row: 3; text-align: left }
-  #metrics .metric.lead strong { font-size: 24px }
+  #metrics .metric.lead strong { font-size: var(--fs-xl) }
+  #panel-psd { padding: 8px 0 24px }
+  .psd-empty { padding: 48px 12px }
 }
 @media (max-width: 580px) {
+  header { gap: 8px; padding: 12px 0 }
+  h1 { font-size: 24px }
+  h1 span { font-size: var(--fs-sm) }
+  .tabs { order: 2; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr }
+  #headerMeta { order: 1; flex-basis: 100% }
+  section, #panel-psd section { padding: 16px 12px }
+  #mode { font-size: var(--fs-sm) }
+  #resultState { font-size: var(--fs-xs) }
+  #overlay { font-size: var(--fs-xs); gap: 4px }
+  .metric strong { font-size: var(--fs-md) }
+  article .row { display: block }
+  .legend { margin-top: 4px; justify-content: space-between; gap: 4px; font-size: var(--fs-xs) }
+  .legend span::before { width: 10px; margin-right: 4px }
+  #timeline button { font-size: var(--fs-xs) }
+  #ticks { font-size: 11px }
+  input[type=number], .tabs button, .metric-toggle button, .segmented button { min-height: 44px }
+
   #metrics .metric { --pad: 0px }
-  #metrics .metric[data-key=tds], #metrics .metric[data-key=ey], #metrics .metric.minor { --pad: 6px }
-  #metrics .metric.minor[data-key=stop] { --pad: 0px }
-  #metrics .metric::before { font-size: 11px; padding-left: 17px; white-space: normal; line-height: 15px }
+  #metrics .metric::before { font-size: 11px; padding-left: 18px; white-space: normal; line-height: 15px }
   #metrics .metric::after { width: 13px; height: 13px }
-  #metrics .metric.lead strong { font-size: 20px }
-  #metrics .metric.paired { column-gap: 4px }
-  #metrics .metric.paired .ref, #metrics .metric.minor.paired .ref { font-size: 11px }
-  #metrics .metric.minor strong { font-size: 15px }
-  #metrics .metric.lead.paired .ref::before { content: "實測" }
+  #metrics .metric.lead strong { font-size: var(--fs-lg); font-weight: 400 }
+  #metrics .metric.paired { column-gap: 6px }
+  #metrics .metric.paired .ref, #metrics .metric.minor.paired .ref { font-size: var(--fs-xs) }
+  #metrics .metric.minor strong { font-size: var(--fs-sm) }
+  #metrics .metric.paired .ref::before { content: "實測" }
   #metrics .metric small { font-size: 11px }
-||||||| 130340f
-/* === 粒徑分析 版面 === */
-/* What: 粒徑分頁改為單欄：資料來源分段控制 → 來源列 → 指標 → 分布圖 → 套用列 → 揭露。
-   Why: 依 docs/design.md，分布圖為唯一重點、每個狀態只有一個主按鈕；本區段只作用於 #panel-psd。 */
-#panel-psd { display: block; padding: 20px 0 28px }
-#panel-psd .primary { width: auto; margin: 0; min-height: 40px; padding: 5px 18px }
-#panel-psd section { padding: 14px 22px 18px }
-.segmented {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(84px, 1fr);
-  border: 1px solid #b6c7bf;
-  border-radius: 3px;
-  background: white;
-  padding: 2px;
-  gap: 2px;
-  margin-bottom: 12px;
-}
-.segmented button { border: 0; min-height: 34px; padding: 4px 14px; background: transparent; color: var(--muted) }
-.segmented button[aria-pressed=true],
-.segmented button[aria-pressed=true]:enabled:hover { background: var(--pine); color: white }
 
-/* 來源列與空狀態 */
-.psd-drop { border-radius: 3px }
-.psd-drop.dragover { outline: 2px dashed var(--pine); outline-offset: 6px; background: var(--mint) }
-.psd-source-row { align-items: flex-start; gap: 12px; min-height: 44px }
-.psd-source-text { min-width: 0 }
-#psdSourceLine { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#psdStatus { margin: 2px 0 0; font-weight: 500 }
-#psdStatus:empty { display: none }
-#psdPick { margin: 0; width: auto; flex: none }
-.psd-empty {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  padding: 72px 16px;
-  margin-top: 12px;
-  border: 1.5px dashed #9eb5ac;
-  border-radius: 3px;
-}
-
-/* 指標列：d32、Dv50 為主（大字）；顆粒數、比例尺、偵測下限為次 */
-#panel-psd #psdMetrics {
-  grid-template-columns: 1.4fr 1.4fr 1fr 1fr 1fr;
-  margin: 12px 0 14px;
-  min-height: 0;
-  align-items: end;
-}
-#psdMetrics .metric strong { font-size: clamp(15px, 1.4vw, 18px) }
-#psdMetrics .metric.major strong { font-size: clamp(26px, 2.8vw, 38px); color: var(--pine); line-height: 1.2 }
-#psdMetrics .metric small { display: block; line-height: 1.35 }
-
-/* 分布圖 */
-.psd-chart-box { position: relative }
-.psd-chart-head { flex-wrap: wrap }
-.psd-chart-sub { margin-top: 4px; align-items: baseline; flex-wrap: wrap }
-.psd-chart-sub .bin-readout { margin: 0; flex: 1 1 320px }
-#panel-psd .legend .psd-censored::before {
-  height: 10px;
-  margin-bottom: -1px;
-  background: repeating-linear-gradient(135deg, rgba(179, 107, 35, .55) 0 1.5px, rgba(179, 107, 35, .12) 1.5px 5px);
-  border: 1px solid rgba(179, 107, 35, .5);
-}
-#psdView.loading #psdMetrics, #psdView.loading canvas { opacity: .18 }
-#psdView.loading .psd-chart-box::after {
-  content: "解析中…";
-  position: absolute;
-  inset: 45% 0 auto;
-  text-align: center;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-/* 套用列：一行重點限制 + 狀態 + 次按鈕 + 主按鈕，固定在圖下方 */
-#panel-psd .psd-apply {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 12px;
-}
-#psdApplyKey { margin: 0 auto 0 0 }
-.psd-apply-state { font-size: 13px; font-weight: 600; color: var(--pine); margin-left: auto }
-.psd-apply-state.custom { color: #784610 }
-.psd-apply-state.pending { color: #6d3c0d }
-#psdApplyKey:not([hidden]) + .psd-apply-state { margin-left: 0 }
-#revertPsd { width: auto; margin: 0 }
-
-/* 揭露 */
-#psdView details { margin-top: 10px }
-#psdView details p { font-size: 13px; color: var(--ink) }
-#psdView details p + p { margin-top: 6px }
-#psdView .table-wrap { border-top: 0; margin-top: 6px; padding-top: 0 }
-.psd-calc-flag { color: #784610; font-weight: 600 }
-
-/* 照片分析：步驟條 → 工具列 → 預覽（即拖放區）→ 目前步驟控制列 */
-.stepper {
-  list-style: none;
-  margin: 0 0 12px;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-.step { border-bottom: 3px solid var(--rule); min-width: 0 }
-.step.current { border-color: var(--pine) }
-.step.done { border-color: #8fb5a8 }
-.step button, .step .step-todo {
-  display: block;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: transparent;
-  padding: 6px 4px;
-  min-height: 40px;
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.step .step-todo { color: var(--muted); font-weight: 500 }
-.step.current button { color: var(--pine) }
-.step.done button { color: var(--ink); font-weight: 500 }
-.step b {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-right: 4px;
-  border-radius: 50%;
-  font-size: 12px;
-  border: 1px solid currentColor;
-}
-.step.current b { background: var(--pine); border-color: var(--pine); color: white }
-.step small { color: var(--muted); font-weight: 500; margin-left: 4px }
-.photo-toolbar { margin-bottom: 8px }
-.photo-file { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto }
-.photo-file-meta { margin: 0 }
-#photoRepick { padding: 3px 8px; min-height: 34px; font-size: 13px }
-#photoDropzone.dragover { outline: 2px dashed var(--pine); outline-offset: -6px }
-.photo-empty, .photo-busy {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-}
-.photo-empty { border: 1.5px dashed #9eb5ac; border-radius: 3px; margin: 10px }
-#panel-psd #photoPick { margin: 0; width: auto }
-.photo-busy { background: rgba(238, 242, 239, .72); color: var(--pine); font-weight: 600; font-size: 14px }
-.photo-busy span::before {
-  content: "";
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  margin: 0 8px -2px 0;
-  border: 2px solid var(--pine);
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: photo-spin .8s linear infinite;
-}
-@keyframes photo-spin { to { transform: rotate(360deg) } }
-#panel-psd #photoMetrics { margin: 10px 0 4px; min-height: 0 }
-.photo-step-panel {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
-}
-.photo-step-panel[hidden] { display: none }
-.photo-step-panel > label { font-size: 12px; color: var(--muted) }
-.photo-step-panel > label input[type=number] { display: block; width: 120px; margin-top: 4px; font-size: 14px; color: var(--ink) }
-#panel-psd .photo-step-panel > .primary { margin-left: auto }
-.photo-step-panel .hint { align-self: center }
-#panel-psd #photoThreshold { width: 80px; align-self: center }
-#panel-psd #photoThresholdRange { width: auto; flex: 1 1 180px; margin: 0; align-self: center }
-#panel-psd #photoAdvanced { flex-basis: 100%; margin: 0; padding-top: 6px }
-#photoPanel3 > label[for=photoThreshold] { align-self: center; color: var(--ink); font-weight: 600; font-size: 14px }
-#photoPanel4 input[type=range] { width: 140px; align-self: center }
-.tool { display: inline-flex; align-items: center; gap: 6px }
-.tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5 }
-.tool[aria-pressed=true], .tool[aria-pressed=true]:enabled:hover { background: var(--pine); color: white; border-color: var(--pine) }
-#photoFeedback { min-height: 28px; margin-top: 8px }
-#photoStatus:empty { display: none }
-
-@media (max-width: 840px) {
-  #panel-psd { padding: 12px 0 20px }
-  .psd-empty { padding: 44px 12px }
-}
-@media (max-width: 580px) {
-  #panel-psd section { padding: 12px 10px 14px }
-  .segmented { display: grid; width: 100% }
-  .segmented button { min-height: 44px }
-  #panel-psd #psdMetrics { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 10px }
+  .psd-source-switch { display: grid; width: 100% }
+  #panel-psd #psdMetrics { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px 8px }
   #psdMetrics .metric.major { grid-column: span 3 }
   #psdMetrics .metric { grid-column: span 2 }
-  #psdMetrics .metric:nth-child(3) { padding-left: 0; border-left: 0 }
-  #psdMetrics .metric.major strong { font-size: 28px }
-  #panel-psd .psd-apply { gap: 8px }
+  #psdMetrics .metric.major strong { font-size: var(--fs-xl) }
+  .psd-apply { gap: 8px }
   #psdApplyKey { flex-basis: 100% }
   .psd-apply-state { margin-left: 0; margin-right: auto }
-  #panel-psd .psd-apply .primary, #panel-psd .photo-step-panel > .primary { min-height: 44px }
   .step b { display: none }
-  .step button, .step .step-todo { font-size: 13px; padding: 6px 2px }
+  .step button, .step .step-todo { font-size: var(--fs-xs); padding: 6px 2px }
   .step small { display: block; margin: 0 }
   #panel-psd .photo-step-panel > .primary { flex: 1 1 100%; margin-left: 0 }
   .photo-step-panel > label { flex: 1 1 40% }
   .photo-step-panel > label input[type=number] { width: 100% }
-  #panel-psd #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 8px }
+  #panel-psd #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+}
+@media (max-width: 360px) {
+  #mode { font-size: var(--fs-xs) }
+  #resultState { font-size: 11px }
+  #psdMetrics, #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
 }

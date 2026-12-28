@@ -12,12 +12,18 @@ const REMOVE_TOL_S = 1e-9;
 const MAX_PSD_BYTES = 4 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 16 * 1024 * 1024;
 const percent = seconds => `${100 * seconds / horizon}%`;
+// 無效段落在時間軸上的佔位寬度（s）：約為 1440 px 版面的 35 px，足以點選；只用於顯示，不寫回配方。
+const INVALID_BAR_S = 6;
+// 圖表配色讀 app.css :root 的 CSS 變數，圖與介面共用同一份色票（label 仍為英文）。
+const themeColor = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const tabOrder = ["brew", "psd"];
 let activeTab = "brew";
 let psdSubMode = "baseline"; // 粒徑頁資料來源："baseline" | "csv" | "photo"
 let heldCsvPsd = null;       // 切到「基準」時暫存的 CSV 預覽；回到「CSV」時還原，避免使用者重選檔案
 let psdFileError = false;    // 最近一次 CSV 讀取或解析失敗：主按鈕改為「重新選擇」
 let psdApplyFailedPsd = null; // 最近一次套用失敗的候選樣本：套用鈕改為「重試」
+// 最近一次失敗的粒徑操作 {type: "apply" | "revert", psd}；沖煮頁「重試」沿用它。配方或候選樣本改變時作廢。
+let failedBrewAction = null;
 let baseline;
 let current;
 let pours = [];
@@ -99,10 +105,12 @@ function validate({temperature, pours, remove_at = null}) {
   }
 }
 
-// 「排到停流」時回傳 null（不移開）；「指定時間移開」時空白與非數字輸入（badInput）皆視為非法值。
+// 「排到停流」時一律回傳 null（不移開），不讀可能殘留的隱藏欄位；
+// 「指定時間移開」時空白與非數字輸入（badInput）皆視為非法值。
 function removeAt() {
+  if (!removeMode) return null;
   if (removeInput.validity?.badInput) return NaN;
-  if (removeInput.value === "" || removeInput.value == null) return removeMode ? NaN : null;
+  if (removeInput.value === "" || removeInput.value == null) return NaN;
   return removeInput.valueAsNumber;
 }
 
@@ -113,6 +121,7 @@ function pourEnd() {
 // What：切換移開濾杯模式。Why：選「指定時間移開」時直接帶入最常用的初值（最後一段結束後 30 s，
 // 不超過 180 s），使用者不必先讀說明或手動輸入即可看到結果（設計文件規則 5、6）。
 function setRemoveMode(on, moveFocus = false) {
+  markerDrag = null;
   removeMode = on;
   if (on) {
     const end = pourEnd();
@@ -169,6 +178,11 @@ function report(message, error = true) {
 
 function retry() {
   if (!baseline) return simulate();
+  // What：失敗的是套用或退回時，重試沿用原操作與目標粒徑。
+  // Why：simulate() 預設改送目前已套用的粒徑，會讓「套用 B 失敗 → 重試」變成以基準重算。
+  const failed = failedBrewAction;
+  if (failed?.type === "apply") return applyCurrentPsd(failed.psd);
+  if (failed?.type === "revert") return revertToBaselinePsd();
   if (prepare()) simulate(recipe());
 }
 
@@ -264,6 +278,7 @@ function invalidatePhotoDerivedPsd(reason = null) {
     report("照片資料已變更，已取消進行中的照片粒徑套用。", false);
   }
   if (heldCsvPsd?.photoVersion != null) heldCsvPsd = null;
+  if (failedBrewAction?.psd?.photoVersion != null) failedBrewAction = null;
   if (previewPsd && previewPsd.photoVersion != null) {
     previewPsd = baselinePsd;
     psdSelectedBin = -1;
@@ -296,7 +311,8 @@ function switchPsdMode(mode) {
     // 「基準」取代舊「檢視基準」：中止未完成的解析，避免晚到回應覆蓋基準；暫存 CSV 預覽供回到「CSV」還原。
     cancelPsdRequest();
     if (previewPsd && !previewPsd.is_baseline) heldCsvPsd = previewPsd;
-    if (baselinePsd) previewPsd = baselinePsd;
+    // 基準尚未載入時也立即清空預覽（不殘留可套用的 CSV），loadBaselinePsd() 完成後再填入。
+    previewPsd = baselinePsd;
     psdSelectedBin = -1;
     reportPsd("", false);
   } else if (mode === "csv" && heldCsvPsd && !(previewPsd && !previewPsd.is_baseline)) {
@@ -443,11 +459,19 @@ function renderEditor() {
     bar.setAttribute("aria-pressed", index === selected);
     bar.setAttribute("aria-label", description);
     bar.title = description;
-    bar.classList.toggle("invalid", error?.index === index);
-    bar.hidden = !(begin >= 0 && begin < horizon && length > 0);
-    if (!bar.hidden) {
+    // 時間軸是唯一的選取入口：開始空白、持續 ≤ 0 或超出 180 s 的段落仍保留可聚焦的佔位區塊
+    // （放在前一段結束處、以錯誤樣式標示），使用者才能選回該段修正。
+    const placed = begin >= 0 && begin < horizon && length > 0;
+    bar.classList.toggle("invalid", error?.index === index || !placed);
+    bar.hidden = false;
+    if (placed) {
       bar.style.left = percent(begin);
       bar.style.width = percent(Math.min(length, horizon - begin));
+    } else {
+      const previousEnd = index > 0 ? pours[index - 1][0] + pours[index - 1][2] : 0;
+      const anchor = Number.isFinite(begin) ? begin : (Number.isFinite(previousEnd) ? previousEnd : 0);
+      bar.style.left = percent(Math.max(0, Math.min(horizon - INVALID_BAR_S, anchor)));
+      bar.style.width = percent(INVALID_BAR_S);
     }
   });
   return error;
@@ -475,6 +499,8 @@ function syncRemoveControls() {
 
 function prepare() {
   cancel();
+  // 配方已改變：先前失敗的套用／退回不再對應目前配方，重試改為一般重算。
+  failedBrewAction = null;
   const error = renderEditor();
   byId("resultState").textContent = error ? "上次結果 · 輸入錯誤" : "上次結果 · 計算中";
   // 輸入錯誤已顯示在欄位旁；狀態列只保留計算進度（供螢幕閱讀器）。
@@ -613,6 +639,10 @@ function moveMarkerDrag(event) {
   const {left, width} = track.getBoundingClientRect();
   if (!(width > 0)) return;
   if (!markerDrag.moved) {
+    // 與段落拖曳相同：記錄原本是否有待執行或進行中的模擬，取消拖曳時只在此情況恢復，
+    // 避免清掉原本的錯誤並重送失敗的配方。
+    markerDrag.cancelledPsd = Boolean(pendingPsdAction);
+    markerDrag.resume = Boolean(timer || (pending && !pendingPsdAction));
     cancelRequest();
     markerDrag.moved = true;
   }
@@ -621,10 +651,15 @@ function moveMarkerDrag(event) {
 
 function finishMarkerDrag(event) {
   if (event.pointerId !== markerDrag?.id) return;
-  const {moved, value} = markerDrag;
+  const {moved, value, resume, cancelledPsd} = markerDrag;
   markerDrag = null;
   if (!moved) return;
-  if (event.type !== "pointerup") removeInput.value = value;
+  if (event.type !== "pointerup" || removeInput.value === value) {
+    removeInput.value = value;
+    renderEditor();
+    if (cancelledPsd) byId("resultState").textContent = "上次結果 · 已取消粒徑切換";
+    if (!resume) return;
+  }
   edited();
 }
 
@@ -639,6 +674,9 @@ function reset(cancelMedia = false) {
     if (hadPhotoPending) reportPhoto("已取消進行中的照片分析。", false);
   }
   appliedPsd = null;
+  failedBrewAction = null;
+  // 作廢進行中的移開標記拖曳：否則之後的 lostpointercapture／pointercancel 會把舊時間寫回欄位。
+  markerDrag = null;
   removeMode = false;
   removeInput.value = "";
   if (!baseline) {
@@ -662,6 +700,7 @@ function reset(cancelMedia = false) {
 
 async function simulate(data, {targetPsd = appliedPsd, action = null} = {}) {
   cancel();
+  failedBrewAction = null;
   const id = revision;
   const request = new AbortController();
   pending = request;
@@ -700,6 +739,7 @@ async function simulate(data, {targetPsd = appliedPsd, action = null} = {}) {
     if (!response.ok) {
       pendingPsdAction = null;
       if (data) {
+        failedBrewAction = action ? {type: action, psd: psdSnapshot} : null;
         const kept = appliedPsd
           ? `維持 ${appliedPsd.source}`
           : (action === "apply" && psdSnapshot ? `未套用 ${psdSnapshot.source}` : "");
@@ -748,6 +788,7 @@ async function simulate(data, {targetPsd = appliedPsd, action = null} = {}) {
     if (id === revision) {
       pendingPsdAction = null;
       if (data) {
+        failedBrewAction = action ? {type: action, psd: psdSnapshot} : null;
         const kept = appliedPsd
           ? `維持 ${appliedPsd.source}`
           : (action === "apply" && psdSnapshot ? `未套用 ${psdSnapshot.source}` : "");
@@ -955,9 +996,9 @@ function chart(id, keys) {
   const x = t => left + t / horizon * (right - left);
   const y = value => bottom - value / (step * 5) * (bottom - top);
   ctx.font = "12px system-ui";
-  ctx.fillStyle = "#556963";
+  ctx.fillStyle = themeColor("--chart-text");
   ctx.textAlign = "right";
-  ctx.strokeStyle = "#e1e8e4";
+  ctx.strokeStyle = themeColor("--chart-grid");
   for (let i = 0; i <= 5; i++) {
     const level = y(i * step);
     ctx.fillText(i * step, left - 8, level + 4);
@@ -969,7 +1010,7 @@ function chart(id, keys) {
   ctx.textAlign = "center";
   for (let t = 0; t <= horizon; t += 30) ctx.fillText(t, x(t), bottom + 17);
   ctx.setLineDash([4, 4]);
-  ctx.strokeStyle = "#bca991";
+  ctx.strokeStyle = themeColor("--chart-start");
   for (const start of starts) {
     ctx.beginPath();
     ctx.moveTo(x(start), top);
@@ -978,13 +1019,13 @@ function chart(id, keys) {
   }
   ctx.setLineDash([]);
   if (Number.isFinite(current.remove_at)) {
-    ctx.strokeStyle = "#973b21";
+    ctx.strokeStyle = themeColor("--danger");
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(x(current.remove_at), top);
     ctx.lineTo(x(current.remove_at), bottom);
     ctx.stroke();
-    ctx.fillStyle = "#973b21";
+    ctx.fillStyle = themeColor("--danger");
     ctx.textAlign = x(current.remove_at) > right - 50 ? "right" : "left";
     ctx.fillText("Remove", x(current.remove_at) + (ctx.textAlign === "right" ? -4 : 4), top + 10);
   }
@@ -1292,10 +1333,15 @@ function drawPsd() {
     ? "Model bins B1–B9 (equal-width bars; tap a bar or see table below for mm ranges)"
     : "Model bin intervals (mm, equal-width categorical bars; bar height = bin share %)";
 
+  const colors = {
+    text: themeColor("--chart-text"), grid: themeColor("--chart-grid"), ink: themeColor("--ink"),
+    bar: themeColor("--coffee"), censored: themeColor("--amber"), censoredInk: themeColor("--amber-ink"),
+    empty: themeColor("--slate"),
+  };
   ctx.font = "11px system-ui";
   ctx.textAlign = "right";
-  ctx.fillStyle = "#556963";
-  ctx.strokeStyle = "#e1e8e4";
+  ctx.fillStyle = colors.text;
+  ctx.strokeStyle = colors.grid;
   for (let v = 0; v <= ceil; v += step) {
     const py = y(v);
     ctx.fillText(`${v}%`, left - 6, py + 4);
@@ -1320,9 +1366,11 @@ function drawPsd() {
       ctx.beginPath();
       ctx.rect(rx, top, rw, plotH);
       ctx.clip();
-      ctx.fillStyle = "rgba(179, 107, 35, 0.12)";
+      ctx.fillStyle = colors.censored;
+      ctx.globalAlpha = 0.12;
       ctx.fillRect(rx, top, rw, plotH);
-      ctx.strokeStyle = "rgba(179, 107, 35, 0.42)";
+      ctx.strokeStyle = colors.censored;
+      ctx.globalAlpha = 0.42;
       ctx.lineWidth = 1;
       for (let d = -plotH; d < rw; d += 8) {
         ctx.beginPath();
@@ -1334,15 +1382,18 @@ function drawPsd() {
     }
 
     if (idx === psdSelectedBin) {
-      ctx.fillStyle = "rgba(18, 88, 79, 0.08)";
+      ctx.save();
+      ctx.fillStyle = colors.bar;
+      ctx.globalAlpha = 0.08;
       ctx.fillRect(left + idx * slotW + 1, top, slotW - 2, plotH);
+      ctx.restore();
     }
 
     if (bin.particle_count > 0) {
-      ctx.fillStyle = bin.censored ? "#b36b23" : "#12584f";
+      ctx.fillStyle = bin.censored ? colors.censored : colors.bar;
       ctx.fillRect(x0, by, barW, Math.max(barH, 1.5));
     } else {
-      ctx.strokeStyle = bin.censored ? "#b36b23" : "#9db0a8";
+      ctx.strokeStyle = bin.censored ? colors.censored : colors.empty;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x0, bottom - 1);
@@ -1352,13 +1403,13 @@ function drawPsd() {
 
     ctx.textAlign = "center";
     ctx.font = compact ? "10px system-ui" : "11px system-ui";
-    ctx.fillStyle = bin.particle_count === 0 ? "#556963" : (bin.censored ? "#784610" : "#20302d");
+    ctx.fillStyle = bin.particle_count === 0 ? colors.text : (bin.censored ? colors.censoredInk : colors.ink);
     const pctText = bin.particle_count === 0
       ? "0%"
       : (compact ? (val < 1 ? `${val.toFixed(1)}%` : `${Math.round(val)}%`) : (val < 1 ? `${val.toFixed(2)}%` : `${val.toFixed(1)}%`));
     ctx.fillText(pctText, cx, Math.max(top - 4, by - 5));
 
-    ctx.fillStyle = "#556963";
+    ctx.fillStyle = colors.text;
     if (compact) {
       ctx.fillText(`B${idx + 1}`, cx, bottom + 15);
     } else {
@@ -1396,6 +1447,8 @@ async function loadBaselinePsd() {
 async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVersion = null, minSurface = null) {
   if (expectedRevision !== null && expectedRevision !== psdRevision) return;
   if (photoVersion !== null && photoVersion !== photoSourceVersion) return;
+  // 直接呼叫（非 handlePsdFile 轉入）時同樣先作廢舊請求，再檢查內容。
+  if (expectedRevision === null) cancelPsdRequest();
   if (!csvText || !csvText.trim()) {
     reportPsd("CSV 檔案為空，請選擇 coffeegrindsize 匯出之 PSD_export_data.csv。", true, {fileError: true});
     return;
@@ -1404,7 +1457,6 @@ async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVer
     reportPsd("檔案超過 4 MB 上限，請確認是否為有效的 PSD_export_data.csv。", true, {fileError: true});
     return;
   }
-  if (expectedRevision === null) cancelPsdRequest();
   const id = psdRevision;
   const controller = new AbortController();
   psdPending = controller;
@@ -1427,6 +1479,7 @@ async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVer
     }
     previewPsd = {...result, csvText, photoVersion, minSurface: minSurface ?? null};
     heldCsvPsd = null;
+    if (failedBrewAction?.type === "apply" && !isSamePsd(failedBrewAction.psd, previewPsd)) failedBrewAction = null;
     psdSelectedBin = -1;
     // 從「基準」拖放檔案時，解析成功即切到「CSV」來源。
     if (psdSubMode === "baseline") switchPsdMode("csv");
@@ -1447,6 +1500,9 @@ async function uploadPsdCsv(csvText, filename, expectedRevision = null, photoVer
 
 async function handlePsdFile(file) {
   if (!file) return;
+  // 收到新檔案即遞增版本並中止舊請求，再檢查大小：否則較早的 POST 晚到時會覆蓋空檔／超大檔錯誤，
+  // 也避免晚完成的舊讀檔覆蓋新樣本或基準。
+  cancelPsdRequest();
   if (file.size === 0) {
     reportPsd("選取的檔案為空，請選擇有效的 PSD_export_data.csv。", true, {fileError: true});
     return;
@@ -1455,8 +1511,6 @@ async function handlePsdFile(file) {
     reportPsd("檔案超過 4 MB 上限，請縮小檔案或確認來源。", true, {fileError: true});
     return;
   }
-  // 在非同步讀檔前即遞增版本並中止舊請求，避免晚完成的舊讀檔覆蓋新樣本或基準。
-  cancelPsdRequest();
   const id = psdRevision;
   reportPsd(`正在讀取 ${file.name || "CSV"}…`, false);
   try {
@@ -1468,10 +1522,11 @@ async function handlePsdFile(file) {
   }
 }
 
-async function applyCurrentPsd() {
+// target：沖煮頁重試時沿用失敗的候選樣本；未指定時套用目前預覽。
+async function applyCurrentPsd(target = null) {
   if (!baseline || pours.length === 0) return;
-  if (!previewPsd || previewPsd.is_baseline || !previewPsd.csvText) return;
-  const candidate = previewPsd;
+  const candidate = target ?? previewPsd;
+  if (!candidate || candidate.is_baseline || !candidate.csvText) return;
   cancel();
   const error = renderEditor();
   if (error) {
@@ -2001,7 +2056,7 @@ function drawPhotoCanvas() {
   canvas.height = Math.round(height * ratio);
   ctx.scale(ratio, ratio);
 
-  ctx.fillStyle = "#eef2ef";
+  ctx.fillStyle = themeColor("--stage");
   ctx.fillRect(0, 0, width, height);
   // 未上傳時預覽區即拖放區，空狀態由 #photoEmpty 呈現，畫布不重複繪製說明文字。
   if (!photoState) return;

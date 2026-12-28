@@ -332,3 +332,100 @@ test("照片讀圖期間顯示進度；重置或換圖取消後解除忙碌", as
   await pending;
   assert.equal(get("photoToolbar").hidden, true, "取消後晚到的讀圖不可載入照片");
 });
+
+// ── 第二輪 review（codex）：重試目標、基準載入競態、選檔競態 ─────────────────
+
+function customBrew() {
+  return {...brewBaseline(), measured: undefined, calibrated_tds: undefined, volume_time: 180, temp_time: 180};
+}
+
+test("R2-1 沖煮頁「重試」沿用失敗的套用／退回與其目標粒徑；配方改變後作廢舊操作", async () => {
+  const app = loaded();
+  const get = app.document.getElementById;
+  const sent = [];
+  let fail = true;
+  app.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : null;
+    if (url === "/psd") return {ok: true, json: async () => samplePsd({source: body.filename, is_baseline: false})};
+    sent.push([url, body?.csv]);
+    return fail ? {ok: false, json: async () => ({error: "忙碌中"})} : {ok: true, json: async () => customBrew()};
+  };
+
+  // 套用 B 失敗 → 沖煮頁重試應再送 B，成功後已套用 B。
+  await app.uploadPsdCsv("CSV_B", "B.csv");
+  await app.applyCurrentPsd();
+  assert.equal(get("retry").hidden, false);
+  fail = false;
+  await app.retry();
+  assert.deepEqual(sent.at(-1), ["/simulate-psd", "CSV_B"]);
+  assert.match(get("psdApplyState").textContent, /已套用 · B\.csv/);
+
+  // 已套用 B、改水溫後退回失敗 → 重試應走退回（不帶 CSV），成功後回到基準。
+  get("temperature").value = 91;
+  get("temperature").oninput();
+  fail = true;
+  await app.revertToBaselinePsd();
+  assert.equal(sent.at(-1)[0], "/simulate");
+  assert.equal(get("retry").hidden, false);
+  fail = false;
+  await app.retry();
+  assert.deepEqual(sent.at(-1), ["/simulate", undefined]);
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+
+  // 套用 C 失敗後改配方：舊的套用操作作廢，重試只重送目前配方與目前粒徑（基準）。
+  await app.uploadPsdCsv("CSV_C", "C.csv");
+  fail = true;
+  await app.applyCurrentPsd();
+  get("temperature").value = 90;
+  get("temperature").oninput();
+  fail = false;
+  await app.retry();
+  assert.deepEqual(sent.at(-1), ["/simulate", undefined]);
+  assert.equal(get("psdApplyState").textContent, "使用基準");
+});
+
+test("R2-3 基準粒徑尚未載入時切回「基準」：暫存 CSV、立即清空預覽，載入後依所選來源呈現", async () => {
+  const app = loaded();
+  const get = app.document.getElementById;
+  runInNewContext("baselinePsd = null; previewPsd = null; renderPsdView()", app);
+  let releaseGet;
+  app.fetch = (url, opts) => (opts
+    ? Promise.resolve({ok: true, json: async () => samplePsd({source: "A.csv", is_baseline: false})})
+    : new Promise(resolve => { releaseGet = resolve; }));
+  const loading = app.loadBaselinePsd();
+  await app.uploadPsdCsv("CSV_A", "A.csv");
+  assert.match(get("psdSourceLine").textContent, /A\.csv/);
+
+  get("psdSubBase").onclick();
+  assert.equal(get("applyPsd").hidden, true, "切到基準後不得仍顯示可套用的 A.csv");
+  assert.doesNotMatch(get("psdSourceLine").textContent, /A\.csv/);
+  releaseGet({ok: true, json: async () => samplePsd()});
+  await loading;
+  assert.equal(get("psdSubBase")["aria-pressed"], "true");
+  assert.match(get("psdSourceLine").textContent, /基準 · Kinu 29 4:12/);
+  assert.equal(get("applyPsd").hidden, true);
+
+  get("psdSubCsv").onclick();
+  assert.match(get("psdSourceLine").textContent, /A\.csv/);
+  assert.equal(get("applyPsd").hidden, false);
+});
+
+test("R2-6 新選的空檔／超大檔先作廢進行中的 CSV 請求，舊回應不覆蓋錯誤", async () => {
+  for (const size of [0, 5 * 1024 * 1024]) {
+    const app = loaded();
+    const get = app.document.getElementById;
+    let release;
+    app.fetch = () => new Promise(resolve => { release = resolve; });
+    const first = app.handlePsdFile({name: "B.csv", size: 10, text: async () => "CSV_B"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof release, "function", "B.csv 的 POST 應已送出");
+    await app.handlePsdFile({name: "bad.csv", size, text: async () => ""});
+    const message = get("psdStatus").textContent;
+    assert.match(message, size ? /4 MB/ : /為空/);
+    release({ok: true, json: async () => samplePsd({source: "B.csv", is_baseline: false})});
+    await first;
+    assert.equal(get("psdStatus").textContent, message, `size ${size}`);
+    assert.doesNotMatch(get("psdSourceLine").textContent, /B\.csv/);
+    assert.equal(get("psdPick").textContent, "重新選擇");
+  }
+});

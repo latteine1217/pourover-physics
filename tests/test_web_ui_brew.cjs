@@ -388,3 +388,88 @@ test("粒徑來源併入名稱：「Kinu 29 4:12（基準）」，模型採用�
   assert.match(get("openPsd").title, /d32 1\.069 mm · Dv50 1\.337 mm · 入箱 1,922 \/ 1,941 顆/);
   assert.equal(get("revertBrewPsd").hidden, true);
 });
+
+// ── 第二輪 review（codex）：互動競態與無效段落入口 ─────────────────────────
+
+test("R2-2 移開標記拖曳中重置或改排到停流：作廢舊拖曳，之後的 lostpointercapture／pointercancel 不寫回移開時間", () => {
+  for (const interrupt of ["reset", "removeOff"]) {
+    for (const ending of ["lostpointercapture", "pointercancel"]) {
+      const {app, get} = started();
+      get("removeOn").onclick();
+      assert.equal(get("removeAt").value, "73");
+      const marker = get("removeMarker");
+      marker.onpointerdown(mouse(marker, {clientX: 700}));
+      marker.onpointermove(mouse(marker, {clientX: 386}));
+      assert.equal(get("removeAt").value, "90");
+      get(interrupt).onclick();
+      marker[`on${ending}`](mouse(marker, {type: ending}));
+      const label = `${interrupt} → ${ending}`;
+      assert.equal(get("removeField").hidden, true, label);
+      assert.equal(get("removeMarker").hidden, true, label);
+      assert.equal(app.recipe().remove_at, undefined, label);
+    }
+  }
+  // 「排到停流」模式下，欄位即使殘留數值也一律視為不移開。
+  const {app, get} = started();
+  get("removeAt").value = "73";
+  assert.equal(app.removeAt(), null);
+  assert.equal(app.recipe().remove_at, undefined);
+});
+
+test("R2-4 無效段落（持續 0 或開始空白）仍保留可選取的時間軸入口", () => {
+  const {get} = started();
+  const bars = () => get("timeline").children;
+  const input = (id, value) => {
+    get(id).value = value;
+    get(id).oninput({target: get(id)});
+  };
+  bars()[0].onclick();
+  input("duration", "0");
+  assert.match(get("pourError").textContent, /第 1 段至少持續 1 秒/);
+  bars()[1].onclick();
+  assert.equal(get("selection").textContent, "第 2 段");
+  assert.equal(bars()[0].hidden, false, "持續 0 的段落仍要可見");
+  assert.match(bars()[0].style.left, /%$/);
+  assert.match(bars()[0].style.width, /%$/);
+  bars()[0].onclick();
+  assert.equal(get("selection").textContent, "第 1 段");
+  assert.equal(get("duration").value, 0);
+
+  input("duration", "7");
+  bars()[1].onclick();
+  input("start", "");
+  bars()[0].onclick();
+  assert.equal(bars()[1].hidden, false, "開始空白的段落仍要可見");
+  assert.match(bars()[1].style.left, /^\d+(\.\d+)?%$/);
+  assert.match(bars()[1]["aria-label"], /請補齊注水設定/);
+  bars()[1].onclick();
+  assert.equal(get("selection").textContent, "第 2 段");
+});
+
+test("R2-5 取消移開標記拖曳：保留原錯誤與重試，只在原本有待執行的模擬時恢復", async () => {
+  const {app, get, scheduled} = started();
+  app.fetch = async () => ({ok: false, json: async () => ({error: "busy"})});
+  get("removeOn").onclick();
+  await scheduled.at(-1)();
+  assert.equal(get("status").textContent, "busy");
+  assert.equal(get("retry").hidden, false);
+  const marker = get("removeMarker");
+  const before = scheduled.length;
+  marker.onpointerdown(mouse(marker, {clientX: 700}));
+  marker.onpointermove(mouse(marker, {clientX: 386}));
+  marker.onpointercancel(mouse(marker, {type: "pointercancel"}));
+  assert.equal(get("removeAt").value, "73");
+  assert.equal(get("status").textContent, "busy");
+  assert.equal(get("retry").hidden, false);
+  assert.equal(scheduled.length, before, "取消拖曳不應重送失敗的配方");
+
+  // 原本有待執行的排程：取消拖曳後恢復該次模擬。
+  get("temperature").value = 91;
+  get("temperature").oninput();
+  const queued = scheduled.length;
+  marker.onpointerdown(mouse(marker, {clientX: 700}));
+  marker.onpointermove(mouse(marker, {clientX: 386}));
+  marker.onpointercancel(mouse(marker, {type: "pointercancel"}));
+  assert.equal(get("removeAt").value, "73");
+  assert.equal(scheduled.length, queued + 1);
+});
