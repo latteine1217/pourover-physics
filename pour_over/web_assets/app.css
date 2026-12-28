@@ -86,9 +86,7 @@ input[type=range] { width: 100%; cursor: pointer; height: 28px; display: block }
 .primary { width: 100%; margin: 18px 0 10px; min-height: 44px }
 .primary:enabled:hover,
 .tabs button[aria-selected=true]:enabled:hover,
-.subtabs button[aria-pressed=true]:enabled:hover,
 .metric-toggle button[aria-pressed=true]:enabled:hover,
-.photo-block button[aria-pressed=true]:enabled:hover,
 .photo-zoom-group button[aria-pressed=true]:enabled:hover {
   background: #0b423b;
   color: white;
@@ -236,20 +234,7 @@ details p { margin-top: 8px }
 #notice:not(:empty) { margin: -8px 0 12px }
 
 /* 粒徑分析頁專屬版面 */
-.dropzone {
-  margin-top: 12px;
-  padding: 18px 14px;
-  border: 1.5px dashed #9eb5ac;
-  border-radius: 3px;
-  background: white;
-  text-align: center;
-}
-.dropzone.dragover {
-  border-color: var(--pine);
-  background: var(--mint);
-}
 .drop-title { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 4px }
-#psdPick { margin-top: 12px; width: 100% }
 .psd-apply {
   border-top: 1px solid var(--rule);
   margin-top: 16px;
@@ -257,7 +242,6 @@ details p { margin-top: 8px }
 }
 .psd-apply .hint { margin-top: 6px }
 .psd-apply .primary { margin: 12px 0 6px }
-.psd-header { align-items: flex-start; gap: 12px; flex-wrap: wrap }
 .metric-toggle {
   display: inline-flex;
   border: 1px solid #b6c7bf;
@@ -301,47 +285,9 @@ tbody tr.empty-bin td { color: var(--muted) }
   color: var(--muted);
 }
 .status-pill.censored { background: #f3e2cb; color: #784610; font-weight: 600 }
-.psd-notes {
-  border-top: 1px solid var(--rule);
-  margin-top: 14px;
-  padding-top: 12px;
-  font-size: 13px;
-}
-.psd-notes p + p { margin-top: 6px }
 
 /* 粒徑頁子模式與照片分析工作區 */
-.subtabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 1px solid #b6c7bf;
-  border-radius: 3px;
-  background: white;
-  padding: 2px;
-  gap: 2px;
-  margin-bottom: 14px;
-}
-.subtabs button {
-  border: 0;
-  min-height: 34px;
-  padding: 4px 8px;
-  background: transparent;
-  color: var(--muted);
-}
-.subtabs button[aria-pressed=true] {
-  background: var(--pine);
-  color: white;
-}
 .photo-file-meta { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.photo-block {
-  border-top: 1px solid var(--rule);
-  margin-top: 12px;
-  padding-top: 12px;
-}
-.photo-block button[aria-pressed=true] {
-  background: var(--pine);
-  color: white;
-  border-color: var(--pine);
-}
 .photo-fields {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -361,10 +307,6 @@ tbody tr.empty-bin td { color: var(--muted) }
 #photoThreshold { width: 76px; font-size: 15px; font-weight: 600 }
 #photoThresholdRange { margin-top: 4px }
 #photoAdvanced { margin: 8px 0 0; padding-top: 6px }
-.inline-primary { width: auto; margin: 0; min-height: 38px }
-.erase-row { margin: 8px 0; gap: 6px }
-.erase-row label, .erase-row output { white-space: nowrap }
-.erase-row input[type=range] { flex: 1; min-width: 0 }
 .photo-toolbar { flex-wrap: wrap; gap: 8px }
 .photo-zoom-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap }
 .photo-zoom-group button { min-height: 34px; padding: 3px 9px; font-size: 13px }
@@ -387,7 +329,6 @@ tbody tr.empty-bin td { color: var(--muted) }
 #photoCanvas.tool-draw { cursor: crosshair }
 #photoCanvas.tool-erase { cursor: cell }
 .photo-stage-foot { margin-top: 8px; flex-wrap: wrap; gap: 6px }
-#photoPick { margin-top: 12px; width: 100% }
 #photoMetrics .metric strong { font-size: clamp(16px, 1.7vw, 22px) }
 
 @media (max-width: 1000px) {
@@ -781,4 +722,219 @@ tbody tr.empty-bin td { color: var(--muted) }
   #metrics .metric.minor strong { font-size: 15px }
   #metrics .metric.lead.paired .ref::before { content: "實測" }
   #metrics .metric small { font-size: 11px }
+||||||| 130340f
+/* === 粒徑分析 版面 === */
+/* What: 粒徑分頁改為單欄：資料來源分段控制 → 來源列 → 指標 → 分布圖 → 套用列 → 揭露。
+   Why: 依 docs/design.md，分布圖為唯一重點、每個狀態只有一個主按鈕；本區段只作用於 #panel-psd。 */
+#panel-psd { display: block; padding: 20px 0 28px }
+#panel-psd .primary { width: auto; margin: 0; min-height: 40px; padding: 5px 18px }
+#panel-psd section { padding: 14px 22px 18px }
+.segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(84px, 1fr);
+  border: 1px solid #b6c7bf;
+  border-radius: 3px;
+  background: white;
+  padding: 2px;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.segmented button { border: 0; min-height: 34px; padding: 4px 14px; background: transparent; color: var(--muted) }
+.segmented button[aria-pressed=true],
+.segmented button[aria-pressed=true]:enabled:hover { background: var(--pine); color: white }
+
+/* 來源列與空狀態 */
+.psd-drop { border-radius: 3px }
+.psd-drop.dragover { outline: 2px dashed var(--pine); outline-offset: 6px; background: var(--mint) }
+.psd-source-row { align-items: flex-start; gap: 12px; min-height: 44px }
+.psd-source-text { min-width: 0 }
+#psdSourceLine { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#psdStatus { margin: 2px 0 0; font-weight: 500 }
+#psdStatus:empty { display: none }
+#psdPick { margin: 0; width: auto; flex: none }
+.psd-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 72px 16px;
+  margin-top: 12px;
+  border: 1.5px dashed #9eb5ac;
+  border-radius: 3px;
+}
+
+/* 指標列：d32、Dv50 為主（大字）；顆粒數、比例尺、偵測下限為次 */
+#panel-psd #psdMetrics {
+  grid-template-columns: 1.4fr 1.4fr 1fr 1fr 1fr;
+  margin: 12px 0 14px;
+  min-height: 0;
+  align-items: end;
+}
+#psdMetrics .metric strong { font-size: clamp(15px, 1.4vw, 18px) }
+#psdMetrics .metric.major strong { font-size: clamp(26px, 2.8vw, 38px); color: var(--pine); line-height: 1.2 }
+#psdMetrics .metric small { display: block; line-height: 1.35 }
+
+/* 分布圖 */
+.psd-chart-box { position: relative }
+.psd-chart-head { flex-wrap: wrap }
+.psd-chart-sub { margin-top: 4px; align-items: baseline; flex-wrap: wrap }
+.psd-chart-sub .bin-readout { margin: 0; flex: 1 1 320px }
+#panel-psd .legend .psd-censored::before {
+  height: 10px;
+  margin-bottom: -1px;
+  background: repeating-linear-gradient(135deg, rgba(179, 107, 35, .55) 0 1.5px, rgba(179, 107, 35, .12) 1.5px 5px);
+  border: 1px solid rgba(179, 107, 35, .5);
+}
+#psdView.loading #psdMetrics, #psdView.loading canvas { opacity: .18 }
+#psdView.loading .psd-chart-box::after {
+  content: "解析中…";
+  position: absolute;
+  inset: 45% 0 auto;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 套用列：一行重點限制 + 狀態 + 次按鈕 + 主按鈕，固定在圖下方 */
+#panel-psd .psd-apply {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+}
+#psdApplyKey { margin: 0 auto 0 0 }
+.psd-apply-state { font-size: 13px; font-weight: 600; color: var(--pine); margin-left: auto }
+.psd-apply-state.custom { color: #784610 }
+.psd-apply-state.pending { color: #6d3c0d }
+#psdApplyKey:not([hidden]) + .psd-apply-state { margin-left: 0 }
+#revertPsd { width: auto; margin: 0 }
+
+/* 揭露 */
+#psdView details { margin-top: 10px }
+#psdView details p { font-size: 13px; color: var(--ink) }
+#psdView details p + p { margin-top: 6px }
+#psdView .table-wrap { border-top: 0; margin-top: 6px; padding-top: 0 }
+.psd-calc-flag { color: #784610; font-weight: 600 }
+
+/* 照片分析：步驟條 → 工具列 → 預覽（即拖放區）→ 目前步驟控制列 */
+.stepper {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.step { border-bottom: 3px solid var(--rule); min-width: 0 }
+.step.current { border-color: var(--pine) }
+.step.done { border-color: #8fb5a8 }
+.step button, .step .step-todo {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 6px 4px;
+  min-height: 40px;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step .step-todo { color: var(--muted); font-weight: 500 }
+.step.current button { color: var(--pine) }
+.step.done button { color: var(--ink); font-weight: 500 }
+.step b {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  border-radius: 50%;
+  font-size: 12px;
+  border: 1px solid currentColor;
+}
+.step.current b { background: var(--pine); border-color: var(--pine); color: white }
+.step small { color: var(--muted); font-weight: 500; margin-left: 4px }
+.photo-toolbar { margin-bottom: 8px }
+.photo-file { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto }
+.photo-file-meta { margin: 0 }
+#photoRepick { padding: 3px 8px; min-height: 34px; font-size: 13px }
+#photoDropzone.dragover { outline: 2px dashed var(--pine); outline-offset: -6px }
+.photo-empty, .photo-busy {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+}
+.photo-empty { border: 1.5px dashed #9eb5ac; border-radius: 3px; margin: 10px }
+#panel-psd #photoPick { margin: 0; width: auto }
+.photo-busy { background: rgba(238, 242, 239, .72); color: var(--pine); font-weight: 600; font-size: 14px }
+.photo-busy span::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0 8px -2px 0;
+  border: 2px solid var(--pine);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: photo-spin .8s linear infinite;
+}
+@keyframes photo-spin { to { transform: rotate(360deg) } }
+#panel-psd #photoMetrics { margin: 10px 0 4px; min-height: 0 }
+.photo-step-panel {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+.photo-step-panel[hidden] { display: none }
+.photo-step-panel > label { font-size: 12px; color: var(--muted) }
+.photo-step-panel > label input[type=number] { display: block; width: 120px; margin-top: 4px; font-size: 14px; color: var(--ink) }
+#panel-psd .photo-step-panel > .primary { margin-left: auto }
+.photo-step-panel .hint { align-self: center }
+#panel-psd #photoThreshold { width: 80px; align-self: center }
+#panel-psd #photoThresholdRange { width: auto; flex: 1 1 180px; margin: 0; align-self: center }
+#panel-psd #photoAdvanced { flex-basis: 100%; margin: 0; padding-top: 6px }
+#photoPanel3 > label[for=photoThreshold] { align-self: center; color: var(--ink); font-weight: 600; font-size: 14px }
+#photoPanel4 input[type=range] { width: 140px; align-self: center }
+.tool { display: inline-flex; align-items: center; gap: 6px }
+.tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5 }
+.tool[aria-pressed=true], .tool[aria-pressed=true]:enabled:hover { background: var(--pine); color: white; border-color: var(--pine) }
+#photoFeedback { min-height: 28px; margin-top: 8px }
+#photoStatus:empty { display: none }
+
+@media (max-width: 840px) {
+  #panel-psd { padding: 12px 0 20px }
+  .psd-empty { padding: 44px 12px }
+}
+@media (max-width: 580px) {
+  #panel-psd section { padding: 12px 10px 14px }
+  .segmented { display: grid; width: 100% }
+  .segmented button { min-height: 44px }
+  #panel-psd #psdMetrics { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 10px }
+  #psdMetrics .metric.major { grid-column: span 3 }
+  #psdMetrics .metric { grid-column: span 2 }
+  #psdMetrics .metric:nth-child(3) { padding-left: 0; border-left: 0 }
+  #psdMetrics .metric.major strong { font-size: 28px }
+  #panel-psd .psd-apply { gap: 8px }
+  #psdApplyKey { flex-basis: 100% }
+  .psd-apply-state { margin-left: 0; margin-right: auto }
+  #panel-psd .psd-apply .primary, #panel-psd .photo-step-panel > .primary { min-height: 44px }
+  .step b { display: none }
+  .step button, .step .step-todo { font-size: 13px; padding: 6px 2px }
+  .step small { display: block; margin: 0 }
+  #panel-psd .photo-step-panel > .primary { flex: 1 1 100%; margin-left: 0 }
+  .photo-step-panel > label { flex: 1 1 40% }
+  .photo-step-panel > label input[type=number] { width: 100% }
+  #panel-psd #photoMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 8px }
 }
