@@ -68,11 +68,13 @@ uv sync
 
 ### Local V60 simulator
 
-Start the local web interface from the project root and open [127.0.0.1:8765](http://127.0.0.1:8765/) (press Ctrl+C to stop):
+Start the local web interface from the project root (press Ctrl+C to stop):
 
 ```bash
-uv run python -m pour_over.web
+uv run v60
 ```
+
+This opens your default browser at `http://127.0.0.1:8765/`, or at the next free port if 8765 is in use; the terminal prints the actual address. Use `--port N` to require a specific port and `--no-browser` to skip opening the browser. `uv run python -m pour_over.web` is equivalent.
 
 The Traditional Chinese interface runs locally with two tabs: **沖煮模擬** replays the calibrated Kinu 29 4:12 video case (`92 °C`, five pours) and explores custom temperatures or pour schedules; **粒徑分析** inspects raw particle CSVs or local PNG/JPEG grind photos using the vendored Qt-free core from [coffeegrindsize](pour_over/coffeegrindsize/NOTICE.md).
 

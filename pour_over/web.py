@@ -1,12 +1,17 @@
 """單杯 V60 本機介面。基準重播與自訂情境共用校準狀態。"""
 
+import argparse
+import errno
 import json
 import logging
+import socket
+import sys
 import tempfile
+import webbrowser
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
 
 import numpy as np
 
@@ -30,6 +35,8 @@ from .web_psd import (
 
 HOST = "127.0.0.1"
 PORT = 8765
+# 預設 port 被占用時最多嘗試的 port 數（含 8765 本身）。
+PORT_ATTEMPTS = 20
 HORIZON = 180
 MAX_BODY = 4096
 # 移開濾杯與注水結束的比較容差（s）：段落結束時間為 start + duration 的浮點和，
@@ -255,6 +262,14 @@ def _json(data):
 class Handler(BaseHTTPRequestHandler):
     timeout = 5
 
+    def log_request(self, code="-", size="-"):
+        """不印逐筆存取紀錄，讓終端的網址與結束提示讓終端的網址與結束提示不被洗掉；模擬失敗仍由 logging 記錄。"""
+
+    def log_error(self, format, *args):
+        # 閒置連線到期是瀏覽器預先連線的正常結果，標準庫以 TimeoutError 為參數回報。
+        if not any(isinstance(arg, TimeoutError) for arg in args):
+            super().log_error(format, *args)
+
     def _send(self, status, body, mime="application/json"):
         self.send_response(status)
         self.send_header("Content-Type", mime + "; charset=utf-8")
@@ -341,8 +356,39 @@ class LocalServer(ThreadingHTTPServer):
         self.slots = BoundedSemaphore(4)
         self.photo_slots = BoundedSemaphore(2)
 
+    def handle_error(self, request, client_address):
+        # 用戶端逾時或中途斷線（重新整理、關閉分頁）不是伺服器錯誤；其他例外照常印出 traceback。
+        if not isinstance(sys.exception(), (TimeoutError, ConnectionError)):
+            super().handle_error(request, client_address)
 
-def make_server(port=PORT):
+
+class PortUnavailable(OSError):
+    """無法綁定指定範圍內的 port；與載入資料的 OSError 區分，才能只對它顯示啟動提示。"""
+
+
+def _bind_server(port, attempts):
+    """從 port 起依序嘗試，回傳第一個成功 listen 的伺服器。"""
+    for candidate in range(port, min(port + attempts, 65536)):
+        # 先試連線：HTTPServer 啟用 SO_REUSEADDR，macOS 上即使他人已占用 0.0.0.0:port，
+        # 仍可綁定 127.0.0.1:port 並攔截對方的本機連線，單靠綁定失敗偵測不到占用。
+        # 只有明確拒絕才代表無人 listen；逾時可能是對方忙碌、佇列已滿，一律視為占用。
+        # port 0 由系統分配空 port，沒有可探測的對象。
+        if candidate != 0:
+            with socket.socket() as probe:
+                probe.settimeout(1)
+                if probe.connect_ex((HOST, candidate)) != errno.ECONNREFUSED:
+                    continue
+        try:
+            return LocalServer((HOST, candidate), Handler)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise PortUnavailable(f"無法使用 port {candidate}：{exc.strerror}") from exc
+    if attempts == 1:
+        raise PortUnavailable(f"port {port} 已被占用，請改用其他 --port")
+    raise PortUnavailable(f"port {port}–{port + attempts - 1} 都已被占用，請以 --port 指定其他 port")
+
+
+def _load_server_data(server):
     case_dir = canonical_case_dir()
     path = case_dir / CANONICAL_FLOW_CSV_NAME
     state = load_calibrated_state(path, summary_path_for(path))
@@ -353,16 +399,52 @@ def make_server(port=PORT):
     ))
     directory = Path(__file__).with_name("web_assets")
     assets = {url: ((directory / name).read_bytes(), mime) for url, (name, mime) in ASSETS.items()}
-    server = LocalServer((HOST, port), Handler)
     server.state, server.case, server.baseline, server.assets = state, case, baseline, assets
     server.baseline_psd = baseline_psd
+
+
+def make_server(port=PORT, attempts=1):
+    # 先綁定再載入：port 有問題時立即回報，不必等數秒的校準資料；
+    # 載入期間的連線停在 listen 佇列，serve_forever 開始後才處理。
+    server = _bind_server(port, attempts)
+    try:
+        _load_server_data(server)
+    except BaseException:
+        server.server_close()
+        raise
     return server
 
 
-if __name__ == "__main__":
-    with make_server() as server:
-        print(f"V60  http://{HOST}:{PORT}/", flush=True)
-        try:
+def _port(text):
+    port = int(text)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("port 須為 1–65535")
+    return port
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="v60", description="啟動本機 V60 網頁並開啟瀏覽器")
+    parser.add_argument("--port", type=_port,
+                        help=f"只使用指定的 port；未指定時從 {PORT} 起自動挑選可用的 port")
+    parser.add_argument("--no-browser", action="store_true", help="不自動開啟瀏覽器")
+    args = parser.parse_args(argv)
+    try:
+        print("載入校準資料…", flush=True)
+        server = make_server(PORT, PORT_ATTEMPTS) if args.port is None else make_server(args.port)
+        with server:
+            url = f"http://{HOST}:{server.server_port}/"
+            print(f"V60  {url}", flush=True)
+            print("按 Ctrl+C 結束", flush=True)
+            if not args.no_browser:
+                # 此時已在 listen。另開執行緒：文字模式瀏覽器會讓 open() 停到使用者離開，
+                # 在主執行緒呼叫會使 serve_forever 無法開始、頁面永遠載不出來。
+                Thread(target=webbrowser.open, args=(url,), daemon=True).start()
             server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    except PortUnavailable as exc:
+        sys.exit(f"啟動失敗：{exc}")
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -45,13 +45,15 @@ The local web interface wraps the calibrated reference case, raw PSD processing,
 
 ### Startup and endpoints
 
-Start the server from the project root and open `http://127.0.0.1:8765/` (press Ctrl+C to stop):
+Start the server from the project root (press Ctrl+C to stop):
 
 ```bash
-uv run python -m pour_over.web
+uv run v60
 ```
 
-The server binds exclusively to `127.0.0.1:8765`, rejects non-local `Host` or `Origin` headers (HTTP 403), sends `Cache-Control: no-store` and a strict Content Security Policy, and never accepts client file paths. Uploaded CSVs are processed statelessly inside a per-request temporary directory that is removed after the response; uploaded photos are decoded and processed in memory.
+The command loads the calibrated state, prints the address, and opens the default browser once the server is listening (`--no-browser` disables this). It tries port 8765 first and then the following ports, 20 in total; `--port N` uses only port `N` and exits with an error if it is taken. `uv run python -m pour_over.web` is equivalent and accepts the same options.
+
+The server binds exclusively to `127.0.0.1`, rejects non-local `Host` or `Origin` headers (HTTP 403), sends `Cache-Control: no-store` and a strict Content Security Policy, and never accepts client file paths. Uploaded CSVs are processed statelessly inside a per-request temporary directory that is removed after the response; uploaded photos are decoded and processed in memory.
 
 | Endpoint | Limits and concurrency | Role |
 |---|---|---|
@@ -116,7 +118,7 @@ The 9 unequal-width model bins (`0.075–3.00 mm`, `B1–B9`) are displayed as e
 
 To verify the end-to-end PSD workflow locally with version-controlled data:
 
-1. Start `uv run python -m pour_over.web` and open `http://127.0.0.1:8765/`. Confirm **沖煮模擬** loads the Kinu 29 4:12 replay (`92 °C`, five pours).
+1. Start `uv run v60` and use the page it opens (the address is printed in the terminal). Confirm **沖煮模擬** loads the Kinu 29 4:12 replay (`92 °C`, five pours).
 2. Open **粒徑分析**, select **CSV** → **選擇檔案**, and upload [data/kinu_28_light/4:20/PSD_export_data.csv](../data/kinu_28_light/4:20/PSD_export_data.csv). Expected summary: `1,921` total particles (`1,902` in range; `19` below `0.075 mm`, `0.0014%` excluded volume; `0` at or above `3.00 mm`), scale `34.10 px/mm`, all-sample `d32 = 0.912 mm` / `Dv50 = 1.135 mm`, model-adopted `d32 = 0.912 mm` / `Dv50 = 1.126 mm`, and `5 px²` assumed detection floor `73.99 μm`.
 3. Keep the default `92 °C` temperature and five-segment pour schedule, then select **套用至沖煮**. Expected `180 s` outputs: cup volume `252.61 mL`, TDS ≈ `13.63 g/L` versus same-recipe baseline Kinu 29 TDS ≈ `11.62 g/L` (`Δ ≈ +2.01 g/L`).
 4. Select **退回基準粒徑** next to **粒徑來源** on **沖煮模擬** (or **重置基準** in the header) and confirm the Kinu 29 4:12 baseline state is restored.

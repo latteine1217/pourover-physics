@@ -2,7 +2,7 @@
 
 目前版本以 [Kinu 29 4:12 影片校準基準](docs/experiment_log.md#baseline-current) 為參考案例，整合單杯 V60 本機沖煮模擬、CSV 粒徑分析與離線照片粒徑分析。
 
-啟動方式：於專案根目錄執行 `uv run python -m pour_over.web`，開啟 `http://127.0.0.1:8765/`（僅限本機連線，無跨請求狀態留存）。
+啟動方式：於專案根目錄執行 `uv run v60`，自動開啟瀏覽器至 `http://127.0.0.1:8765/`（被占用時改用下一個可用 port，終端印出實際網址；僅限本機連線，無跨請求狀態留存）。`uv run python -m pour_over.web` 為等價方式。
 
 ## 目前狀態
 
